@@ -173,8 +173,8 @@ function ids(c) { return R(c, "mnTxns.map(function(t){return t.id;}).sort().join
 function byId(c, id) { return R(c, "(mnTxns.filter(function(t){return t.id===" + JSON.stringify(id) + ";})[0]||null)"); }
 function live(db) { return db.ledger_items.filter(function (x) { return !x.deleted; }); }
 
-var KATHY = { id: "u-kathy", email: "ccchenkaisi@gmail.com", name: "Kaisi Chen" };
-var LANCE = { id: "u-lance", email: "gggreenlance@gmail.com", name: "Lance Wu" };
+var KATHY = { id: "u-kathy", email: "alice@example.com", name: "Alice Example" };
+var LANCE = { id: "u-lance", email: "bob@example.com", name: "Bob Example" };
 var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
 
 (async function () {
@@ -189,9 +189,9 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
 
   // ---- 1. 开始共享 ----
   cur = "开始共享";
-  var n = await R(K, "ledStart('GGGreenLance@gmail.com ','Lance')");
+  var n = await R(K, "ledStart('Bob@Example.COM ','Lance')");
   ok(db.ledgers.length === 1 && db.ledgers[0].owner_id === KATHY.id, "建了一本账，主人是她");
-  ok(db.ledger_members.length === 1 && db.ledger_members[0].email === "gggreenlance@gmail.com", "Lance 进了成员表（邮箱存成小写、去空格）：" + JSON.stringify(db.ledger_members));
+  ok(db.ledger_members.length === 1 && db.ledger_members[0].email === "bob@example.com", "Lance 进了成员表（邮箱存成小写、去空格）：" + JSON.stringify(db.ledger_members));
   ok(live(db).filter(function (x) { return x.k === "t"; }).length === 3, "三笔流水都传上去了");
   ok(live(db).some(function (x) { return x.k === "x" && x.id === "tx1"; }), "税务记录也传上去了");
   ok(live(db).some(function (x) { return x.id === "mn.accts"; }) && live(db).some(function (x) { return x.id === "mn.recur"; }), "账户、周期账进了账本");
@@ -209,7 +209,7 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
   // ---- 3. Lance 加入 ----
   cur = "Lance 加入";
   await R(L, "ledCheck()");
-  ok(R(L, "ledInvite&&ledInvite.owner_name") === "Kaisi Chen", "Lance 那边看到了邀请（带她的名字）");
+  ok(R(L, "ledInvite&&ledInvite.owner_name") === "Alice Example", "Lance 那边看到了邀请（带她的名字）");
   ok(!R(L, "LED"), "没点「打开」之前不会自己换掉他的账");
   await R(L, "ledJoin(ledInvite,'member')");
   ok(ids(L) === "a,b,c", "打开之后看到的是她的全部流水：" + ids(L));
@@ -228,10 +228,10 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
        "mnTxns=mnTxns.filter(function(t){return t.id!=='c';});mnSave();");
   await R(L, "ledPush()");
   var A = db.ledger_items.filter(function (x) { return x.id === "a"; })[0];
-  ok(A.data.amt === -55 && A.updated_by === "gggreenlance@gmail.com" && A.created_by === "ccchenkaisi@gmail.com",
+  ok(A.data.amt === -55 && A.updated_by === "bob@example.com" && A.created_by === "alice@example.com",
      "改她的那笔：金额改了；记着是 Lance 改的，但「谁加的」还是她");
   ok(db.ledger_items.filter(function (x) { return x.id === "c"; })[0].deleted === true, "删掉的那笔在账本里打了删除标记（不是真删，找得回）");
-  ok(db.ledger_items.filter(function (x) { return x.id === "lz"; })[0].created_by === "gggreenlance@gmail.com", "新记的那笔记着是 Lance 加的");
+  ok(db.ledger_items.filter(function (x) { return x.id === "lz"; })[0].created_by === "bob@example.com", "新记的那笔记着是 Lance 加的");
 
   // ---- 5. 她这边拉下来 ----
   cur = "她看到了";
@@ -247,7 +247,7 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
   cur = "历史";
   await R(K, "ledMembersLoad()");
   var hist = await R(K, "ledHistLoad()");
-  ok(hist.some(function (h) { return h.act === "edit" && h.id === "a" && h.who === "gggreenlance@gmail.com"; }), "历史里有「Lance 改了 a」");
+  ok(hist.some(function (h) { return h.act === "edit" && h.id === "a" && h.who === "bob@example.com"; }), "历史里有「Lance 改了 a」");
   ok(hist.some(function (h) { return h.act === "del" && h.id === "c"; }) && hist.some(function (h) { return h.act === "add" && h.id === "lz"; }), "也有删掉和新增");
   var hh = R(K, "ledHistHtml()");
   ok(/<b>Lance<\/b>/.test(hh), "历史里显示的是称呼「Lance」，不是邮箱");
@@ -308,13 +308,13 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
 
   // ---- 11. 停止共享 ----
   cur = "停止共享";
-  await R(K, "ledRemove('gggreenlance@gmail.com')");
+  await R(K, "ledRemove('bob@example.com')");
   ok(db.ledger_members.length === 0, "成员表里没他了");
   var lb = ids(L);
   await R(L, "ledCheck()");
   ok(!R(L, "LED"), "他那边一检查就发现没权限了，退出共享");
   ok(ids(L) === "mine", "他那边回到加入之前自己的那一笔：" + ids(L) + "（之前是 " + lb + "）");
-  ok(/停止了和你共享/.test(R(L, "ledMsg")) && /Kaisi Chen/.test(R(L, "ledMsg")), "告诉他是她停止了共享：" + R(L, "ledMsg"));
+  ok(/停止了和你共享/.test(R(L, "ledMsg")) && /Alice Example/.test(R(L, "ledMsg")), "告诉他是她停止了共享：" + R(L, "ledMsg"));
   ok(!L.store.tt_ledbak && !L.store.tt_ledshadow, "备份和指纹都清掉了");
   var L2 = browser(db, LANCE, {});
   var r = await L2.SB.from("ledger_items").select("k,id").eq("ledger_id", db.ledgers[0].id);
@@ -322,12 +322,12 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
   var w = await L2.SB.from("ledger_items").upsert([{ ledger_id: db.ledgers[0].id, k: "t", id: "hack", data: {}, deleted: false }]);
   ok(!!w.error, "也写不进去");
   hist = await R(K, "ledHistLoad()");
-  ok(hist.some(function (h) { return h.act === "member-" && h.id === "gggreenlance@gmail.com"; }), "历史里记着「停止和 Lance 共享」");
+  ok(hist.some(function (h) { return h.act === "member-" && h.id === "bob@example.com"; }), "历史里记着「停止和 Lance 共享」");
   ok(R(K, "LED&&LED.role") === "owner" && ids(K).indexOf("lz") >= 0, "她这边账本照常，Lance 记过的那几笔还在");
 
   // ---- 12. 再拉他进来，然后整本关掉 ----
   cur = "关掉账本";
-  await R(K, "ledAdd('gggreenlance@gmail.com','Lance')");
+  await R(K, "ledAdd('bob@example.com','Lance')");
   await R(L, "ledCheck()");
   ok(!!R(L, "ledInvite"), "再拉进来：他又看到邀请");
   await R(L, "ledJoin(ledInvite,'member')");
@@ -342,7 +342,7 @@ var STRANGER = { id: "u-x", email: "someone@else.com", name: "X" };
 
   // ---- 13. 自己退出 ----
   cur = "他自己退出";
-  await R(K, "ledStart('gggreenlance@gmail.com','Lance')");
+  await R(K, "ledStart('bob@example.com','Lance')");
   await R(L, "ledCheck()"); await R(L, "ledJoin(ledInvite,'member')");
   R(L, "ledAct('leave')"); await new Promise(function (r) { setTimeout(r, 10); });
   ok(!R(L, "LED") && ids(L) === "mine", "他点「退出共享」→ 回到自己的");

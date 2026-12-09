@@ -16,7 +16,7 @@ function seg(name, ts, text) {
     '<div class="txt"><span>' + text.split(" ").join('</span> <span>') + '</span></div></div>';
 }
 const html = '<!doctype html><html><body><div id="app"><h1>EDA Plan and Data Feedback Meeting</h1>' +
-  '<div class="meta">Kathy Chen · Oct 16 at 5:50 pm · 28 min</div>' +
+  '<div class="meta">Alice Example · Oct 16 at 5:50 pm · 28 min</div>' +
   '<div id="list">' +
   seg("Kathy", "0:00", "I just stop the recording first. Okay.") +
   seg("Speaker 1", "0:21", "Yeah. Thank you so much for that.") +

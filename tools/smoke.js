@@ -46,7 +46,7 @@ const dom = new JSDOM(html, {
         { id: "manual:a", d: ymd(now), date: ymd(now), amt: -82.5, cur: "NZD", cat: "grocery", desc: "New World", src: "manual", manual: 1 },
         { id: "manual:b", d: ymd(now), date: ymd(now), amt: 4600, cur: "NZD", cat: "income", desc: "UC", src: "manual", manual: 1 }
       ],
-      tt_mncfg: { lastSync: now - 7 * 60000, since: "2026-01-01", accts: [{ id: "a1", name: "Kaisi", num: "0400", bal: 4453.46, cur: "NZD" }] },
+      tt_mncfg: { lastSync: now - 7 * 60000, since: "2026-01-01", accts: [{ id: "a1", name: "Everyday", num: "0400", bal: 4453.46, cur: "NZD" }] },
       tt_pomolog: [{ t: "2026-09-18 17:25", tag: "落库:成功", mode: "up", sec: 1860, run: false, fol: false, me: "abcde", own: "-", cal: true }],
       tt_pstats: { [ymd(now)]: { count: 3, min: 75 } },
       tt_words: [

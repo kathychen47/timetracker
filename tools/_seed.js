@@ -11,7 +11,7 @@ module.exports = function (zh) {
         { id: "manual:b", d: ymd(today), date: ymd(today), amt: 4600, cur: "NZD", cat: "salary", desc: "UC", src: "manual", manual: 1 },
         { id: "manual:c", d: ymd(new Date(today - 86400000 * 3)), date: ymd(new Date(today - 86400000 * 3)), amt: -1200, cur: "NZD", cat: "rent", desc: "Rent", src: "manual", manual: 1 }
       ],
-      tt_mncfg: { lastSync: Date.now() - 7 * 60000, since: "2026-01-01", accts: [{ id: "a1", name: "Kaisi", num: "0400", bal: 4453.46, cur: "NZD" }] },
+      tt_mncfg: { lastSync: Date.now() - 7 * 60000, since: "2026-01-01", accts: [{ id: "a1", name: "Everyday", num: "0400", bal: 4453.46, cur: "NZD" }] },
       tt_pomolog: [
         { t: "2026-09-18 17:25", tag: "落库:成功", mode: "up", sec: 1860, run: false, fol: false, me: "abcde", own: "-", cal: true },
         { t: "2026-09-19 23:02", tag: "拉取时保住本机刚改还没上云的", mode: "up", sec: 0, run: false, fol: false, me: "abcde", own: "-", cal: false },

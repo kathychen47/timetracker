@@ -6228,8 +6228,6 @@ margin-left: -22px;
     "Google 翻译▾":"Google Translate ▾",
     "Google 翻译（不用 key · 按 IP 限速）":"Google Translate (no key · rate-limited by IP)",
     "IRD 退税":"IRD tax refund",
-    "Kaisi 工资":"Kaisi salary",
-    "Kaisi 退税":"Kaisi tax refund",
     "MP3 / M4A / WAV / FLAC / OGG / Opus / WebM，以及 MP4、MOV 这类视频（只取声音）":"MP3 / M4A / WAV / FLAC / OGG / Opus / WebM, plus video like MP4 and MOV (audio only)",
     "MP3 / M4A / WAV / FLAC / OGG / WebM，以及 MP4、MOV 这类视频（只取声音）":"MP3 / M4A / WAV / FLAC / OGG / WebM, plus video like MP4 and MOV (audio only)",
     "MyMemory（不用 key · 每日有量）":"MyMemory (no key · daily quota)",
@@ -6243,8 +6241,6 @@ margin-left: -22px;
     "PAYE 所得税税率":"PAYE income tax rates",
     "PAYE 税率区间明细":"PAYE bracket breakdown",
     "PDF 清晰度：按屏幕像素的几倍来渲染。调高更清楚，也更吃内存":"PDF sharpness: how many times the screen resolution to render at. Higher is crisper and eats more memory",
-    "Pingping 工资":"Pingping salary",
-    "Pingping 退税":"Pingping tax refund",
     "SQL 已复制，去 Supabase → SQL Editor 粘贴运行":"SQL copied, paste and run it in Supabase → SQL Editor",
     "Safari 不公开这个路径。":"Safari doesn't expose this path.",
     "Supabase 初始化失败，检查网址":"Couldn't start Supabase — check the URL",
@@ -13362,7 +13358,7 @@ margin-left: -22px;
   // 压根没有行，记在那儿的事情直接看不见。
   //
   // 早上那头不往前扩：凌晨基本不记事，多铺七行空网格只会让白天挤成一团。
-  // （试过按当天最早的事自动扩展，Kaisi 说不要 —— 晚上到 24 点就够了。）
+  // （试过按当天最早的事自动扩展，她说不要 —— 晚上到 24 点就够了。）
   var HS=7,HE=24,PH=44,GH=(HE-HS)*PH;
   // 一小时多高，按窗口剩下的空间算。补到 24 点之后 17 行 × 44px = 748px，
   // 加上工具栏和表头，笔记本屏幕就装不下了，得一直往下滚。
@@ -17281,12 +17277,12 @@ margin-left: -22px;
   var LEDGER_KEYS={tt_txns:1,tt_taxrec:1,tt_taxrates:1,tt_mnrules:1};
   // tt_mncfg 里一半是账本本身（账户、分类、周期账、谁付的钱……），一半是各看各的（币种、汇率、时间范围）。
   // 只有前一半进账本。
+  // piiMoved 是已经删掉的一次性迁移留下的数据字段，没有代码再读它；留在这里是让旧数据原样往返。
   var LED_CFG=["accts","cats","learned","owners","payers","payerTax","afterTax","taxAcct","payMin","recur","lastSync","since","impN","payerRules","alias","piiMoved"];
   var LED=null;try{LED=JSON.parse(LS.getItem("tt_ledger")||"null");}catch(e){}
   if(!LED||!LED.id||!LED.role)LED=null;
-  // ledPulledOnce：这次打开页面以来，账本有没有成功拉下来、写进本机过（个人规则迁移等它，见 mnPiiMigrate）
   var ledReady=false,ledShadow=null,ledPushT=null,ledPulling=false,ledPushing=false,ledApplying=false,
-      ledInvite=null,ledTimer=null,ledMsg="",ledMembers=null,ledErr="",ledHistRows=null,ledPulledOnce=false;
+      ledInvite=null,ledTimer=null,ledMsg="",ledMembers=null,ledErr="",ledHistRows=null;
   function ledPut(k,v){try{if(v==null)LS.removeItem(k);else LS.setItem(k,JSON.stringify(v));}catch(e){}}
   function ledGet(k,d){try{var v=LS.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
   function ledSaveMeta(){ledPut("tt_ledger",LED);}
@@ -17374,10 +17370,7 @@ margin-left: -22px;
       if(!LED||LED.id!==lid)return 0;
       var n=ledApply(got,wipe);
       got.forEach(function(x){if(!LED.at||x.updated_at>LED.at)LED.at=x.updated_at;});
-      ledSaveMeta();
-      // 这次打开以来第一次从账本拉下来：本机这份是最新的了，个人规则迁移等的就是这一刻
-      if(!ledPulledOnce){ledPulledOnce=true;try{if(mnPiiMigrate()&&state.tab==="money")mnRender();}catch(e){}}
-      return n;},
+      ledSaveMeta();return n;},
       function(e){ledPulling=false;ledNote("共享账本读取失败："+(e&&e.message||e),true);return 0;});}
 
   // 把账本里的写进本机。wipe = 整本换掉（刚加入 / 这台头一回）。
@@ -17467,7 +17460,7 @@ margin-left: -22px;
     LED={id:L.id,role:role,owner:L.owner_id,ownerEmail:String(L.owner_email||"").toLowerCase(),
          ownerName:L.owner_name||"",at:null};
     ledSaveMeta();ledShadow={};ledShSave();ledPut("tt_ledwho",{});
-    ledReady=true;ledPulledOnce=false;ledInvite=null;ledMsg="";
+    ledReady=true;ledInvite=null;ledMsg="";
     return ledPull(true).then(function(n){
       ledTick(true);ledMembersLoad();ledBanner();
       try{schedulePush();}catch(e){}                         // 个人那行里不再带这几个键
@@ -17490,7 +17483,7 @@ margin-left: -22px;
   function ledLeave(why){
     if(!LED)return;
     var member=LED.role==="member",who=ledOwnerName();
-    ledTick(false);ledReady=false;ledPulledOnce=false;
+    ledTick(false);ledReady=false;
     if(ledPushT){clearTimeout(ledPushT);ledPushT=null;}
     LED=null;ledShadow=null;ledMembers=null;ledHistRows=null;
     ledPut("tt_ledger",null);ledPut("tt_ledshadow",null);ledPut("tt_ledwho",null);
@@ -17550,7 +17543,7 @@ margin-left: -22px;
     "mn.owners":"账户归属","mn.payers":"付款人","mn.payerTax":"自动记税规则","mn.afterTax":"税后到账的账户",
     "mn.taxAcct":"记税用的账户","mn.payMin":"大额进账门槛","mn.recur":"周期记账","mn.since":"起始日期",
     "mn.lastSync":"银行同步时间","mn.impN":"导入批次","mn.payerRules":"内置识别规则","mn.alias":"显示名替换",
-    "mn.piiMoved":"个人规则迁移"};
+    "mn.piiMoved":"个人规则迁移"};   // piiMoved：已删掉的一次性迁移留下的字段，没人再读；留着让老的历史记录还有名字
   var LED_QUIET={"mn.lastSync":1,"mn.impN":1,"mn.learned":1,"mn.piiMoved":1};   // 机器自己写的，放进历史只是噪音
   function ledHistLoad(){
     if(!ledOn())return Promise.resolve([]);
@@ -17891,19 +17884,15 @@ margin-left: -22px;
   function pullCloud(){if(!SB||!sbUser||pulling)return;pulling=true;sbStatus("同步中…");
     SB.from("states").select("data,updated_at").eq("user_id",sbUser.id).maybeSingle().then(function(r){pulling=false;
       if(r.error){sbStatus("同步出错："+r.error.message,true);return;}
-      var firstPull=!pulledOnce;   // 这次打开以来第一次拉成功（个人规则迁移等的就是这一刻，见 mnPiiMigrate）
       if(r.data&&r.data.data){applyingCloud=true;applyCloud(r.data.data,r.data.updated_at);reloadAllFromStorage();applyingCloud=false;
         pulledOnce=true;
-        if(firstPull){try{if(mnPiiMigrate()&&state.tab==="money")mnRender();}catch(e){}}
         // 归档必须等到这一刻：在跟云端对完账之前动手，别的设备存过的那批本机还看不见，
         // 会原封不动地再造一遍 —— 「重新登录会不会重复」踩的就是这条路。
         try{gcalArchive();}catch(e){}
         schedulePush();                     // 拉取时捡回过本机事件的话，得推一次让云端也补上；没捡回就是白推一次，不亏
         reconcileNotes();sbStatus("已同步 ✓（"+(function(_d){return pad(_d.getHours())+":"+pad(_d.getMinutes());})(new Date())+"）");try{extReady();}catch(_e){}
         try{ledCheck();}catch(_e){}}
-      else{pulledOnce=true;
-        if(firstPull){try{if(mnPiiMigrate()&&state.tab==="money")mnRender();}catch(e){}}   // 先迁，第一次推上去的就是迁好的
-        try{gcalArchive();}catch(e){}pushCloud();try{ledCheck();}catch(_e){}}   // 云端还没有这一行：这台就是第一台，推上去
+      else{pulledOnce=true;try{gcalArchive();}catch(e){}pushCloud();try{ledCheck();}catch(_e){}}   // 云端还没有这一行：这台就是第一台，推上去
     },function(err){pulling=false;sbStatus("同步出错："+String(err),true);});}
   function initSupabase(){
     if(SB)return;
@@ -25724,7 +25713,7 @@ margin-left: -22px;
     // 她自建的分类词表里没有，trv 原样返回。
     return a.map(function(c){var n=trv(c.n);return n===c.n?c:Object.assign({},c,{n:n});});}
   function mnCatIdx(){MN_CAT={};mnCats().forEach(function(c){MN_CAT[c.k]=c;});}
-  // 进账时只允许这几类 —— 不然「UNIVERSITY CNTBRY UOC NET PAY」会因为
+  // 进账时只允许这几类 —— 不然「EXAMPLE UNIVERSITY NET PAY」会因为
   // 含 "university" 被判成教育支出，工资就成了学费
   // 进账时允许落到的分类。转账和存款必须在里面 —— 定期的两条腿一出一进，
   // 进的那条（定期账户 +32000）如果不许判成存款，就会掉进「收入」，
@@ -25757,7 +25746,7 @@ margin-left: -22px;
     // "mobil" 后面那个空格不能省：不带空格的话它会吃掉 "2DEGREES MOBILE"、
     // "ONE NZ MOBILE"、"SKINNY MOBILE" —— 而交通排在通讯前面，手机费就全被判成加油。
     transport:["z energy","bp connect","bp2go","mobil ","caltex","gull ","waitomo","at hop","snapper","bee card","metlink","uber","ola ","zoomy","parking","care park","secure park","air new zealand","jetstar","intercity","mevo","cityhop","vtnz","nzta","warrant of fitness","repco","supercheap auto"],
-    // 银行摘要会截断商户名（"Holmwood Property Management" → "Holmwood Property Ma"），
+    // 银行摘要会截断商户名（"Acme Property Management" → "Acme Property Ma"），
     // 所以关键词要用短的、截不掉的那截："property" 而不是 "property manag"。
     // 同理 "Spark Billing" 命中不了 "spark nz"。
     telco:["spark ","spark billing","vodafone","one nz","2degrees","skinny","kogan mobile",
@@ -25828,9 +25817,6 @@ margin-left: -22px;
     saving:["存款","定期","理财","理財","基金","储蓄","投资","攒"],
     transfer:["转账","转入","转出","还款","信用卡还款","结转","借出","借入"]
   };
-  // 内置英文关键词表的一类。还没迁移个人规则的设备（见 mnLegacy）把迁移块里同一类的词接在后面 ——
-  // 跟它们以前写在 MN_KW 里时一样：同一优先级、同样受进账方向限制。
-  function mnKw(k){var L=mnLegacy(),x=L&&L.kw&&L.kw[k];return x?(MN_KW[k]||[]).concat(x):MN_KW[k];}
   // ---- NZFCC → 我的分类 ----
   // Akahu 按 NZFCC（新西兰官方财务分类，208 个类目 / 11 个分组）给每笔交易标了类。
   // 这才是分类该依赖的东西 —— 靠列举商户品牌名永远列不完：
@@ -25931,119 +25917,6 @@ margin-left: -22px;
     ["school","edu"],["education","edu"],["universit","edu"],["book store","edu"],
     ["cinema","fun"],["streaming","fun"],["gaming","fun"],["gym","fun"],
     ["software","soft"],["cloud service","soft"],["saas","soft"]];
-  // 退税规则要用的 IRD 关键词。放在这儿（而不是收入来源那段）是因为下面的迁移块在页面加载时就要用到它。
-  var MN_IRD=["inland revenue","i.r.d","ird ","commissioner of inland"];
-  // ---- 个人规则一次性迁移（只在这一版存在，所有设备都迁过之后整块删掉）----
-  // 以前写死在代码里的那几条是她自己家的：物业公司、家里人汇款的户名、工资/退税/收租认人的规则、
-  // 钱迹里的称呼、按户名认账户归谁。别的用户不该收到。mnPiiMigrate() 把它们并进她自己的
-  // tt_mnrules / tt_mncfg（她已经改过的不动、她的在前），之后只从她的数据里读。
-  var MN_LEGACY_PERSONAL={
-    kw:{
-      housing:["holmwood"],
-      // "wu ping ping" 是从国内汇过来的钱 —— 是把自己的钱搬过来，不是赚到的。
-      // 算成收入会让那个月凭空多出三万，7 月的收入会被放大近五倍。
-      transfer:["wu ping ping","wu,ping"]
-    },
-    // 原来的 MN_PAYER_DEF 整张表（含通用的那几条）。迁移后 mnPayerRules() 只读她这份，
-    // 所以要整张搬，顺序不动。
-    payerRules:[
-      // 工资（认得出名字的，不看金额 —— 钱迹那几年的摘要就叫「我的工资」）
-      {n:"Kaisi 工资",   kw:["university cntbry","uoc net pay","uc salary","我的工资"]},
-      {n:"Pingping 工资",kw:["宝贝工资","cai,yuele","nzpost"]},
-      // 退税：同一个 IRD，进谁的卡就算谁的
-      {n:"Kaisi 退税",   kw:MN_IRD, own:"Kaisi"},
-      {n:"Pingping 退税",kw:MN_IRD, own:"Pingping"},
-      {n:"IRD 退税",     kw:MN_IRD},
-      // 房客把你先垫的钱还回来（「PERRON, F Microsoft365」）—— 付款人是房客，
-      // 但那不是房租。所以这条要排在收租之前，靠备注里的东西名认出来。
-      // 这不算收入，只是钱回来了，跟退款是一回事，但来源是人不是商家，单列一栏。
-      {n:"代付回款",kw:["microsoft","office 365","netflix","spotify","adobe","icloud",
-        "broadband","wifi","internet","electric","power bill","insur","代付","垫付",
-        "电费","水费","网费","话费","分摊"]},
-      {n:"收租",kw:["perron","room lyttel","lyttelton","chen,yan-yu","yan-yu","vakilipour","收租"]},
-      {n:"定期利息",kw:["int wbc","t/d int","term deposit int","credit interest","interest earned","利息"]},
-      {n:"定期利息",own:"定期"},
-      {n:"退款",kw:["refund","reversal","chargeback","退款","退货","退费","reimburse"]},
-      // 认得出名字的雇主不看金额 —— 这几家发的钱不管多少都是工资，
-      // 打零工的那几天可能只有几百块。
-      // 但它排在退税/收租/利息/退款之后：万一哪天收到「REFUND MICHAEL CAI」，
-      // 那是退款不是工资。
-      {n:"Pingping 工资",kw:["michael cai","cai,michael","chi,yao","yao,chi","best health"]},
-      // 名单会过期（换雇主），所以再加一条只看金额的兜底：
-      // 进她账户的大额，认不出付款人也算工资。
-      {n:"Pingping 工资",own:"Pingping",min:"big"},
-      {n:"Pingping 工资",own:"Pingping",min:"big"},
-      {n:"Kaisi 工资",   own:"Kaisi",   min:"big"}
-    ],
-    // 从钱迹搬过来的记录里，Pingping 写作「宝贝」（分类名就叫「宝贝工资」
-    // 「宝贝的应付税款」，备注里也有两百多处）。只在显示时替换。
-    alias:[["宝贝","Pingping"]],
-    // 按银行户名认账户归谁：[正则（比小写户名）, 归属名]，先命中先算
-    owners:[["joint","Pingping"],["kaisi|chen k","Kaisi"]]
-  };
-  // 把旧代码里的个人规则并进她自己的数据。纯函数：不改入参，返回新的 {cfg, rules, changed}。
-  //   · 迁过了（cfg.piiMoved）→ 不动，所以重复跑没有变化
-  //   · 没有流水也没有账户 = 新用户 → 不动（别人的规则不该给她）
-  //   · 分类规则：她原来的词在前，旧词里她没有的接在后面（小写比较去重）
-  //   · 收入来源规则、显示名替换：她还没有（不是数组）才写进去
-  //   · 账户归属：只补她没填过的账户，按 owners 的顺序第一个匹配小写户名的
-  function mnPiiMerge(cfg,rules,accts,txnCount,legacy){
-    cfg=(cfg&&typeof cfg==="object")?cfg:{};
-    rules=(rules&&typeof rules==="object")?rules:{};
-    if(cfg.piiMoved||!legacy)return {cfg:cfg,rules:rules,changed:false};
-    var al=Array.isArray(accts)?accts:[];
-    if(!(txnCount>0)&&!al.length)return {cfg:cfg,rules:rules,changed:false};
-    var nr=Object.assign({},rules),kw=legacy.kw||{};
-    Object.keys(kw).forEach(function(k){
-      var mine=Array.isArray(rules[k])?rules[k]:[];
-      var have={};mine.forEach(function(w){have[String(w).toLowerCase()]=1;});
-      var add=[];
-      (kw[k]||[]).forEach(function(w){var lw=String(w).toLowerCase();
-        if(lw&&!have[lw]){have[lw]=1;add.push(lw);}});
-      if(add.length||Array.isArray(rules[k]))nr[k]=mine.concat(add);});
-    var nc=Object.assign({},cfg);
-    if(!Array.isArray(cfg.payerRules))nc.payerRules=JSON.parse(JSON.stringify(legacy.payerRules||[]));
-    if(!Array.isArray(cfg.alias))nc.alias=JSON.parse(JSON.stringify(legacy.alias||[]));
-    var ow=Object.assign({},cfg.owners||{}),owAdd=false;
-    al.forEach(function(a){
-      if(!a||!a.id||ow[a.id])return;
-      var n=String(a.name||"").toLowerCase();
-      for(var i=0;i<(legacy.owners||[]).length;i++){var o=legacy.owners[i];
-        if(new RegExp(o[0]).test(n)){ow[a.id]=o[1];owAdd=true;break;}}});
-    if(owAdd)nc.owners=ow;
-    nc.piiMoved=1;
-    return {cfg:nc,rules:nr,changed:true};}
-  // 还没迁过（没有 piiMoved）的设备暂时照旧读这一块：迁移可能要等第一次拉取（见 mnPiiReady），
-  // 等的这段时间里银行同步、自动记税照样在跑，读不到这些就会像新用户一样，把错的结果写进同步的数据里。
-  // 读的地方：mnPayerRules、mnAlias、mnAcctLabel、mnKw（mnGuess 用）。迁过之后只读她自己的数据。
-  function mnLegacy(){
-    if(mnCfg&&mnCfg.piiMoved)return null;
-    return (typeof MN_LEGACY_PERSONAL!=="undefined"&&MN_LEGACY_PERSONAL)||null;}
-  // 现在能不能迁。本机这份还不是最新的时候不动：这时一存盘就被记成「本机刚改的」，
-  // 拉取时整块留本机的旧数据，别的设备上新改的设置就被盖回去了。所以：
-  //   · 云同步：这次打开以来还没拉成功过（pulledOnce）的话，下面几种都等 ——
-  //     登录着、登录状态还没表态（跟 gcalArchive 同一道闸），或者这台以前同步过
-  //     （tt_pullat 有值，或者本机还留着登录令牌：会话过期 / 离线时 sbUser 是空的，
-  //     现在存了，等下次登录拉取时本机这份旧的会赢）；
-  //   · 共享账本：开着的话还要等这次打开以来第一次从账本拉下来（ledPulledOnce）。
-  // 等的时候不吃亏：mnLegacy() 让读的地方照旧。
-  function mnPiiReady(){
-    if(!pulledOnce&&(sbUser||!sbSettled||+load("tt_pullat",0)>0||hasCloudSession()))return false;
-    if(LED&&!ledPulledOnce)return false;
-    return true;}
-  // 读全局的 mnCfg / mnRules / mnTxns 跑一次合并，有变化才存。
-  // 调用处：页面加载、openMoney、云同步第一次拉完（pullCloud）、共享账本第一次拉完（ledPull）。
-  // 先存规则、最后存带 piiMoved 的 tt_mncfg；哪个存不进去（本机存满了）就把内存退回原样，
-  // 不留迁移标记 —— 下次再迁，规则那边按小写去重，不会重复加词。
-  function mnPiiMigrate(){
-    if(!mnPiiReady())return false;
-    var r=mnPiiMerge(mnCfg,mnRules,mnCfg&&mnCfg.accts,(mnTxns||[]).length,MN_LEGACY_PERSONAL);
-    if(!r.changed)return false;
-    var oldCfg=mnCfg,oldRules=mnRules;
-    mnCfg=r.cfg;mnRules=r.rules;
-    if(save("tt_mnrules",mnRules)===false||save("tt_mncfg",mnCfg)===false){
-      mnCfg=oldCfg;mnRules=oldRules;return false;}
-    return true;}
   // 币种符号。混币种加总没有意义，所以页面永远只看一种，符号跟着走。
   var MN_SYM={NZD:"$",AUD:"$",USD:"$",CNY:"¥",HKD:"$",GBP:"£",EUR:"€",JPY:"¥"};
   var mnTxns=load("tt_txns",[])||[];
@@ -26064,7 +25937,6 @@ margin-left: -22px;
   var mnRules=load("tt_mnrules",null)||{};       // {分类key:[关键词,…]}，叠在内置表之上，优先级更高
   var mnCfg=load("tt_mncfg",null)||{};           // {lastSync, accts, cats, fx, taxAcct…}
   mnCatIdx();                                    // 内置 + 自定义，合成一张查找表（要等 mnCfg 就位）
-  try{mnPiiMigrate();}catch(e){}                 // 个人规则一次性迁移（连着云端的要等第一次拉完，见 mnPiiMigrate）
   var mnMonth="",mnAcct="",mnPick="",mnView="list",mnInit=false,mnBusy=false,mnCur="",mnRunN=0;
   var mnScope="month",mnYear=0,mnSide="out",mnSrc="",mnFrom="",mnTo="";
   // 存之前把空字段抹掉。导入的记录没有商户名 / NZFCC 类目 / 账号这些，
@@ -26355,7 +26227,7 @@ margin-left: -22px;
     //    会因为含 "university" 被判成教育支出。你自己写的规则不受这条限制。
     for(var j=0;j<cats.length;j++){var k2=cats[j].k;
       if(!mnDirOk(k2,inc))continue;
-      var kw2=mnKw(k2);if(kw2&&mnHit(hay,kw2))return k2;
+      if(MN_KW[k2]&&mnHit(hay,MN_KW[k2]))return k2;
       if(MN_KW_ZH[k2]&&mnHit(hay,MN_KW_ZH[k2]))return k2;}
     // 3) Akahu 按 NZFCC 标好的类目 —— 先对具体类目名，再退到分组。
     //    这一层比关键词可靠得多：它认得出独立小店，而品牌名表永远认不出。
@@ -26813,10 +26685,10 @@ margin-left: -22px;
     for(var i=0;i<taxRecs.length;i++)if(taxRecs[i].taxFrom===t.id)return taxRecs[i];
     return null;}
   function mnGstTodo(t){var r=mnTaxRecOf(t);return !!(r&&r.gstTodo);}
-  // 按付款人的自动规则：{ "Pingping 工资": {auto:1, gst:1} }
+  // 按付款人的自动规则：{ "Alex 工资": {auto:1, gst:1} }
   // 挂在 mnPayer(t) 这个名字上，不是 mnMerchKey —— 后者取摘要前两个词，
-  // 同一个人「CAI,YUELE NZPost / NZP-Michael / Nzp」会裂成三条规则；
-  // 而 mnPayer 内置识别词里本来就有 cai,yuele 和 nzpost，零配置就认得出。
+  // 同一个人「SMITH,JOHN AcmePost / ACP-John / Acp」会裂成三条规则；
+  // 而 mnPayer 的识别规则里有 smith,john 和 acmepost 这样的词，几种写法都认成同一个名字。
   function mnPayerTax(t){
     var m=mnCfg.payerTax||{};
     var nm=mnPayer(t);
@@ -26877,7 +26749,7 @@ margin-left: -22px;
   //     「进某人账户且 ≥ 门槛就算工资」那条抢走
   //   · 退款排在大额工资之前 —— 大额退款不是收入来源
   //   · 带 kw 的具体规则排在只看账户的兜底之前
-  // （MN_IRD 定义在前面「个人规则一次性迁移」那块上面。）
+  var MN_IRD=["inland revenue","i.r.d","ird ","commissioner of inland"];
   var MN_PAYER_DEF=[
     {n:"IRD 退税",     kw:MN_IRD},
     // 别人把你先垫的钱还回来 —— 付款人是个人，但那不是工资也不是房租，靠备注里的东西名认出来。
@@ -26896,12 +26768,10 @@ margin-left: -22px;
     var accs=mnCfg.accts||[];
     for(var i=0;i<accs.length;i++)if(accs[i].id===id)return mnAcctLabel(accs[i]);
     return "";}
-  // 用户自己的识别规则（迁移来的，或者她删过几条的）先读；还没迁的设备读迁移块那份（见 mnLegacy）；
-  // 都没有才用通用默认。空数组也算她的 —— 全删光了就是不要，不能又退回默认。
+  // 用户自己的识别规则（mnCfg.payerRules）先读；没有才用通用默认。
+  // 空数组也算她的 —— 全删光了就是不要，不能又退回默认。
   function mnPayerRules(){
-    if(mnCfg&&Array.isArray(mnCfg.payerRules))return mnCfg.payerRules;
-    var L=mnLegacy();
-    return (L&&Array.isArray(L.payerRules))?L.payerRules:MN_PAYER_DEF;}
+    return (mnCfg&&Array.isArray(mnCfg.payerRules))?mnCfg.payerRules:MN_PAYER_DEF;}
   function mnPayerRule(t,hay){
     var own=null,amt=Math.abs(+t.amt||0),rules=mnPayerRules();
     for(var i=0;i<rules.length;i++){
@@ -26913,12 +26783,10 @@ margin-left: -22px;
       if(R.min!=null&&!(amt>=((R.min==="big")?mnBigPay():+R.min)))continue;
       return R.n;}
     return "";}
-  // 显示名替换：mnCfg.alias 里每一对 [原文, 显示名] 按字面量全部替换（不当正则）。
-  // 还没迁的设备读迁移块那份（见 mnLegacy）。
+  // 显示名替换：mnCfg.alias 里每一对 [原文, 显示名] 按字面量全部替换（不当正则）。没设就原样。
   function mnAlias(s){
     s=String(s==null?"":s);
     var al=mnCfg&&mnCfg.alias;
-    if(!Array.isArray(al)){var L=mnLegacy();al=L&&L.alias;}
     if(!Array.isArray(al))return s;
     for(var i=0;i<al.length;i++){var p=al[i];
       if(Array.isArray(p)&&p[0])s=s.split(String(p[0])).join(String(p[1]==null?"":p[1]));}
@@ -26930,9 +26798,6 @@ margin-left: -22px;
     var own=(mnCfg&&mnCfg.owners||{})[a&&a.id];
     if(own)return own;
     var n=String(a&&a.name||"").toLowerCase(),ty=String(a&&a.type||"").toLowerCase();
-    // 还没迁的设备照旧按户名认人（迁移块里的 owners，先命中先算，排在「定期」前面，跟以前一样）
-    var L=mnLegacy(),lo=(L&&L.owners)||[];
-    for(var i=0;i<lo.length;i++)if(new RegExp(lo[i][0]).test(n))return lo[i][1];
     if(/term|invest|deposit/.test(n+" "+ty))return "定期";
     return (a&&(a.name||a.bank))||"账户";}
   function mnPayer(t){
@@ -26942,8 +26807,8 @@ margin-left: -22px;
     var pm=mnCfg.payers||{};
     for(var nm in pm){
       if(pm[nm]&&pm[nm].length&&mnHit(hay,pm[nm]))return nm;}
-    // 然后是识别规则（mnPayerRules：她自己那份 mnCfg.payerRules；还没迁的设备读迁移块那份；
-    // 都没有才用通用默认 MN_PAYER_DEF —— 退税 / 代付回款 / 定期利息 / 退款）。
+    // 然后是识别规则（mnPayerRules：她自己那份 mnCfg.payerRules；
+    // 没有才用通用默认 MN_PAYER_DEF —— 退税 / 代付回款 / 定期利息 / 退款）。
     // 它同时也把钱迹那几年和 Westpac 这几年对到同一个名字上 ——
     // 否则同一份工资会因为分组依据不同（一个按摘要、一个按账户）裂成两栏。
     var byRule=mnPayerRule(t,hay);
@@ -26996,7 +26861,7 @@ margin-left: -22px;
   // 这段期间新增的税负 —— 不能拿总收入去乘一个平均税率，那样跨月会算错。
   // 这段期间要交多少税。bySrc 把每一笔税摊回它来自的那笔收入的「来源」上 ——
   // 收入来源那张图要按税后看的话，得知道税该从哪一栏里扣，
-  // 不然只能按比例摊，而她的税其实全是 Pingping 那边的（我的工资是 NET PAY，早扣过了）。
+  // 不然只能按比例摊，而税其实可能全在其中一个人那边（另一份工资是 NET PAY，早扣过了）。
   // 税务页上手动加的记录没有 taxFrom，认不出来源，进 free 那一桶，渲染时按收入占比摊。
   function mnTaxDue(sp){
     // 税是按新西兰规则、拿 NZD 算出来的。页面折算成别的币种时，把税额一起折过去就行。
@@ -27211,7 +27076,7 @@ margin-left: -22px;
       tot=Math.max(0,tot-cut);}
     var ranked=Object.keys(sum).sort(function(a,b){return sum[b]-sum[a];});
     // 收入按摘要自动归并时，一次性的小额转账会各自成一类
-    // （MR A、GRICE S、PERRON F…），十几行几十块的把真正的大头淹掉。
+    // （MR A、SMITH J、DOE F…），十几行几十块的把真正的大头淹掉。
     // 占比不足 2% 且排在前 6 名之外的，收进「其他零散」。
     // 支出不做这个 —— 支出的分类是固定那十几个，本来就不会长尾。
     var tail=null;
@@ -27435,8 +27300,8 @@ margin-left: -22px;
       '再回来点 🔄 同步 就会出现。</div></div>';}
 
   // 哪个账户的进账要算税。
-  // Kaisi 的 UC 工资是 NET PAY，发到手时 PAYE 已经扣过了，再记进税务页会重复算；
-  // Pingping 那笔进 joint 账户的才需要自己算 PAYE/ACC/GST。
+  // 一个人的工资是 NET PAY，发到手时 PAYE 已经扣过了，再记进税务页会重复算；
+  // 另一个人进 joint 账户的那笔才需要自己算 PAYE/ACC/GST。
   // 所以「记入税务」按钮只在这个账户的进账上出现，避免手滑点错。
   function mnTaxAcctHtml(){
     var accts=mnCfg.accts||[];
@@ -27479,7 +27344,7 @@ margin-left: -22px;
       '删掉一个分类时，归在它名下的记录会退回「其他」。改名字/图标不影响已有记录。</div></div>';}
 
   // 收入来源归并。同一个人付款，银行摘要可能有好几种写法
-  // （CAI,YUELE NZPost / CAI,YUELE NZP-Michael / CAI,YUELE Nzp），
+  // （SMITH,JOHN AcmePost / SMITH,JOHN ACP-John / SMITH,JOHN Acp），
   // 自动归并只能按前两个词切，切不到一起 —— 只有你知道它们是同一个来源。
   // 周期记账面板：能看见每条规则跑到哪了，随时暂停 / 继续 / 删掉。
   function mnRecurHtml(){return mnRecSel?mnRecDetailHtml(mnRecSel):mnRecListHtml();}
@@ -27635,8 +27500,8 @@ margin-left: -22px;
       '账户是硬事实，比摘要关键词可靠。<b>只要填了任意一个</b>，'+
       '收入就按账户归属分组，没填的账户一律归到「其他收入」。<br>'+
       '全部留空 = 按摘要自动归并（现在的做法）。上面的关键词规则优先级更高。</div>'):"";
-    // 内置识别规则：她自己那份 mnCfg.payerRules（迁移来的）逐条列出来，看得见、删得掉。
-    // 还在用内置那份的（通用默认，或者还没迁的设备读的迁移块），第一次删时拷一份存成她的再删（见 data-prdel）。
+    // 内置识别规则：她自己那份 mnCfg.payerRules 逐条列出来，看得见、删得掉。
+    // 还在用通用默认 MN_PAYER_DEF 的，第一次删时拷一份存成她的再删（见 data-prdel）。
     // 条件拆成一个个短标签，不拼成带数字的整句 —— 英文界面按整段查词表，拼起来就翻不出来。
     var prs=mnPayerRules(),prMine=Array.isArray(mnCfg.payerRules);
     var prBlock='<div style="font-size:12.5px;font-weight:600;margin:14px 0 8px">内置识别规则</div>'+
@@ -27920,7 +27785,6 @@ margin-left: -22px;
     if(!mnCur)mnCur=mnCfg.defCur||mnCfg.cur||"NZD";   // 设了默认档就按它，没设才跟着上次选的走
     try{mnRecurRun();}catch(e){}                      // 周期记账：把今天及以前该记的补上
     try{mnTaxpayMigrate();}catch(e){}                 // 老流水里的 IRD / ACC 补认成「缴税」
-    try{mnPiiMigrate();}catch(e){}                    // 旧代码里写死的个人规则搬进她自己的数据（只跑一次）
     if(mnCfg.scope)mnScope=mnCfg.scope;
     if(!mnInit){
       mnInit=true;
