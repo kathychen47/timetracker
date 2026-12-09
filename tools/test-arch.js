@@ -2,7 +2,8 @@ var fs=require("fs"),vm=require("vm");
 var ctx={console:console,JSON:JSON,Math:Math,Date:Date,Object:Object,Array:Array,String:String,
   isFinite:isFinite,parseInt:parseInt,module:{exports:{}}};
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(__dirname+"/arch-pure.js","utf8"),ctx);
+// 每次现从 index.html 抽，测的是文件里真正的代码
+vm.runInContext(require("./extract-arch-pure.js").extractArchPure(fs.readFileSync(__dirname+"/../index.html","utf8")),ctx);
 
 var pass=0,fail=0,cur="";
 function t(name,fn){cur=name;try{fn();}catch(e){fail++;console.log("  x "+name+" -- "+e.message);}}

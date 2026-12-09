@@ -44,8 +44,14 @@ cs.forEach(function (c) { (c.js || []).forEach(function (f) { files.push(f); });
 if (m.background && m.background.service_worker) files.push(m.background.service_worker);
 if (m.options_page) files.push(m.options_page);
 (m.web_accessible_resources || []).forEach(function (w) { (w.resources || []).forEach(function (f) { files.push(f); }); });
+// 不在且被 .gitignore 忽略的（例如商业词典样式 oald.css）是本机私有文件：干净检出里本来就没有，跳过
+function gitIgnored(file) {
+  return require("child_process").spawnSync("git", ["check-ignore", "-q", file], { cwd: DIR }).status === 0;
+}
 files.forEach(function (f) {
-  ok(fs.existsSync(path.join(DIR, f)), "manifest 里写到的「" + f + "」应该真的存在");
+  var full = path.join(DIR, f);
+  if (!fs.existsSync(full) && gitIgnored(full)) { console.log("  跳过：" + f + " 是本地私有文件，不进仓库"); return; }
+  ok(fs.existsSync(full), "manifest 里写到的「" + f + "」应该真的存在");
 });
 
 ok(m.manifest_version === 3, "MV3");

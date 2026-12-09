@@ -2,10 +2,12 @@
 # 光看「有没有这几行」不够 —— data URI 写坏了浏览器只会安静地退回默认地球，不会报错。
 #   用法：python tools/test-favicon.py
 import base64, io, re, sys
+from pathlib import Path
+INDEX_HTML = Path(__file__).resolve().parent.parent / "index.html"  # web/index.html，不依赖当前目录
 from urllib.parse import unquote
 from PIL import Image
 
-html = open("index.html", encoding="utf-8").read()
+html = open(INDEX_HTML, encoding="utf-8").read()
 ok = fail = 0
 def chk(cond, msg):
     global ok, fail
@@ -36,12 +38,13 @@ if svg:
     chk(" " not in body, "data URI 里不该有裸空格")
     dec = unquote(body)
     chk(dec.startswith("<svg") and dec.rstrip().endswith("</svg>"), "解出来不是完整的 svg：" + dec[:60])
-    # 2026-10-12 换成像素小猫（她挑的 5 号）：淡灰紫底 + 一格一格的灰猫
-    chk("#dfe3f3" in dec, "底色该是像素猫那张的淡灰紫 #dfe3f3")
-    chk(dec.count("<rect") > 100 and "#9aa0b5" in dec and "#2a2838" in dec, "该是一格一格画的灰猫（有眼睛）")
+    # 2026-11 换成勾边的蓝色像素小猫（颜色见 make-favicon.py 的 HEX）：天蓝猫身 + 深蓝描边 + 眼睛白高光，透明底
+    chk("#9cc9ff" in dec and "#2d5a9a" in dec, "该是天蓝猫身 #9cc9ff + 深蓝描边 #2d5a9a")
+    chk(dec.count("<rect") > 100 and "#1f2a44" in dec and "#ffffff" in dec, "该是一格一格画的蓝猫（有眼睛和高光）")
 
 # 3) 两张 PNG 解得开、尺寸对、真的画了东西（不是一整块空白）
-for name, pat, want in (("32×32", r'sizes="32x32"', 32), ("iOS 180", r'rel="apple-touch-icon"', 180)):
+# iOS 主屏图标不支持透明，make-favicon.py 给它垫了浅蓝底 #eaf3ff（IOS_BG）；32×32 四角透明
+for name, pat, want, ios in (("32×32", r'sizes="32x32"', 32, False), ("iOS 180", r'rel="apple-touch-icon"', 180, True)):
     m = re.search(r'<link[^>]*' + pat + r'[^>]*href="data:image/png;base64,([^"]+)"', html) or \
         re.search(r'<link[^>]*href="data:image/png;base64,([^"]+)"[^>]*' + pat, html)
     chk(m is not None, name + " 找不到")
@@ -52,7 +55,10 @@ for name, pat, want in (("32×32", r'sizes="32x32"', 32), ("iOS 180", r'rel="app
     chk(len(cols) > 4, name + " 只有 %d 种颜色，八成画空了" % len(cols))
     # 正中间是猫（不透明），四角应该是透明的（圆角切掉了）
     cx = im.getpixel((want // 2, want // 2))
-    chk(im.getpixel((0, 0))[3] < 40, name + " 左上角该是透明的（圆角），实际 alpha=%d" % im.getpixel((0,0))[3])
+    if ios:
+        chk(im.getpixel((0, 0)) == (234, 243, 255, 255), name + " 左上角该是浅蓝底 #eaf3ff，实际 %s" % (im.getpixel((0, 0)),))
+    else:
+        chk(im.getpixel((0, 0))[3] < 40, name + " 左上角该是透明的，实际 alpha=%d" % im.getpixel((0,0))[3])
     chk(cx[3] > 200, name + " 正中间不该是透明的")
 
 # 4) 顺带确认没把原来的 head 弄丢

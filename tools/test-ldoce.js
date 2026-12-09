@@ -11,7 +11,7 @@ var CHROMES = [
   "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ];
 var chrome = CHROMES.filter(function (p) { try { return fs.statSync(p).isFile(); } catch (e) { return false; } })[0];
-var SRC = [1, 2].map(function (i) { return path.join(__dirname, "..", "dictionaries", "ldoce-" + i + ".tsv.gz"); });
+var SRC = [1, 2].map(function (i) { return path.join(__dirname, "..", "..", "dictionaries", "ldoce-" + i + ".tsv.gz"); });
 if (!chrome || typeof WebSocket === "undefined" || !SRC.every(function (p) { return fs.existsSync(p); })) {
   console.log("\n== 朗文词典 ==\n  跳过：没有 Chrome / Node 太旧 / 本机没有 dictionaries/ldoce-*.tsv.gz");
   process.exit(0);

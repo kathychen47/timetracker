@@ -15,6 +15,8 @@
 #
 # 用法（在项目根目录）：python tools/make-favicon.py        [--preview 目录  只出图不改文件]
 import base64, io, sys
+from pathlib import Path
+INDEX_HTML = Path(__file__).resolve().parent.parent / "index.html"  # web/index.html，不依赖当前目录
 from PIL import Image, ImageDraw
 
 NAME = "Meowly"
@@ -136,7 +138,7 @@ def main():
         '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
         '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15171c">\n'
     )
-    html = open("index.html", encoding="utf-8").read()
+    html = open(INDEX_HTML, encoding="utf-8").read()
     START, END = "<!-- 网站图标。", 'content="#15171c">'
     if START in html:                                   # 已经有了：整块换掉，别越堆越多
         i = html.index(START)
@@ -155,7 +157,7 @@ def main():
         html = html[:i] + SVG.replace(' xmlns="http://www.w3.org/2000/svg"', "") + html[j:]
     else:
         print("没找到左上角 logo，只改了网站图标", file=sys.stderr)
-    open("index.html", "w", encoding="utf-8", newline="").write(html)
+    open(INDEX_HTML, "w", encoding="utf-8", newline="").write(html)
     print("写好了：SVG %d 字节 · PNG32 %d 字节 · PNG180 %d 字节" % (len(svg), n32, n180))
 
 if __name__ == "__main__":

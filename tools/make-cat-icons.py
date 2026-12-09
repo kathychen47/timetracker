@@ -13,6 +13,8 @@
 #
 # 用法（项目根目录）：python tools/make-cat-icons.py [蓝色那张] [彩色那张]   [--preview 目录]
 import base64, io, os, sys
+from pathlib import Path
+INDEX_HTML = Path(__file__).resolve().parent.parent / "index.html"  # web/index.html，不依赖当前目录
 from collections import deque
 from PIL import Image
 
@@ -176,11 +178,11 @@ def main():
         return
     js = "  var CAT_ICONS=[" + ",".join(
         '{k:"%s",n:"%s",u:"%s"}' % (k, n, data_uri(im)) for k, n, im in icons) + "];"
-    html = open("index.html", encoding="utf-8").read()
+    html = open(INDEX_HTML, encoding="utf-8").read()
     i = html.index("  var CAT_ICONS=[")
     j = html.index("];", i) + 2
     html = html[:i] + js + html[j:]
-    open("index.html", "w", encoding="utf-8", newline="").write(html)
+    open(INDEX_HTML, "w", encoding="utf-8", newline="").write(html)
     print("写好了 %d 个图标，%d KB" % (len(icons), len(js) // 1024))
 
 if __name__ == "__main__":
