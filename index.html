@@ -10342,6 +10342,8 @@ margin-left: -22px;
       size:blob.size,noAudio:!okSave});
     try{recAttachLive(recs[0]);}catch(e){}
     saveRecs();recRenderList();
+    // 录完一律记进日历（已完成）。以前要勾「结束后记入日历」，10 月重做录音页时勾选框和这一行一起丢了，现在补回来、不再要勾
+    try{recToCalendar(recs[0]);}catch(e){}
     if(!okSave)ttAlert("文字存下来了，但音频没能写进本机数据库（多半是空间满了）。");
     recNote(recLines.length?("记下 "+recLines.length+" 句 · "+tsLabel(dur)):("录了 "+tsLabel(dur)+"，但一句都没识别出来"+(SRC?"":"（这个浏览器不支持实时转写）")));
     recOpen(id);

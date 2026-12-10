@@ -35,12 +35,8 @@ const SELF = ["web/tools/find-dead-code.js", "web/tools/test-find-dead-code.js"]
 // 保留名单：上面三条判断为没人用、但人工看过决定留下的名字。每个都写清楚为什么。
 // 2026-12 审查时没找到能按字符串够到 IIFE 里名字的写法：没有 eval / new Function / with / 字符串定时器，
 // 页面和 JS 字符串里没有 onclick 这类内联处理器，挂到 window 上的只有 __ttLastClick 和 __SB，
-// 没有 x[拼出来的名字]() 这种调用（[a+b] 取的全是数据表）。所以这里只有"测试换了个写法在用"的。
-const KEEP = [
-  // 录音转进日历。没人调用，但 test-gqueue.js 数 index.html 里 "gcalApply(ev,true)" 要 >= 3 处
-  // （番茄钟、录音、背单词），录音那一处就在这个函数里，删了测试就挂。
-  "recToCalendar",
-];
+// 没有 x[拼出来的名字]() 这种调用（[a+b] 取的全是数据表）。所以目前没有要留的。
+const KEEP = [];
 
 const WORD = /[A-Za-z0-9_$]+/g;
 
