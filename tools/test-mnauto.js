@@ -17,7 +17,7 @@ function run(over){
   var ctx={
     console:console,Date:Date,
     document:{hidden:false,querySelector:function(){return null;},getElementById:function(){return null;}},
-    SOLO:false,mnBusy:false,SB:{},sbUser:{id:"u"},
+    SOLO:false,mnBusy:false,SB:{},sbUser:{id:"u"},cloudSignedIn:function(){return !!(ctx.SB&&ctx.sbUser);},ledIsMember:function(){return !!(ctx.LED&&ctx.LED.role==="member");},
     mnCfg:{since:"2026-08-01",lastSync:Date.now()-2*3600e3},   // 上次同步 2 小时前
     state:{tab:"money"},
     setInterval:function(){return 1;},clearInterval:function(){},
@@ -67,7 +67,7 @@ cur="失败之后要退避，不能每 10 分钟重打一次";
   var sent=0;
   var ctx={console:console,Date:Date,
     document:{hidden:false,querySelector:function(){return null;},getElementById:function(){return null;}},
-    SOLO:false,mnBusy:false,SB:{},sbUser:{id:"u"},
+    SOLO:false,mnBusy:false,SB:{},sbUser:{id:"u"},cloudSignedIn:function(){return !!(ctx.SB&&ctx.sbUser);},ledIsMember:function(){return !!(ctx.LED&&ctx.LED.role==="member");},
     mnCfg:{since:"2026-08-01",lastSync:Date.now()-5*3600e3},   // 上次成功是 5 小时前
     state:{tab:"money"},
     setInterval:function(){return 1;},clearInterval:function(){},
@@ -87,7 +87,7 @@ cur="心跳在离开记账页后自停";
 (function(){
   var cleared=0,fn=null;
   var ctx={console:console,Date:Date,document:{hidden:false,querySelector:function(){return null;},getElementById:function(){return null;}},
-    SOLO:false,mnBusy:false,SB:{},sbUser:{id:"u"},mnCfg:{since:"2026-08-01",lastSync:Date.now()-2*3600e3},
+    SOLO:false,mnBusy:false,SB:{},sbUser:{id:"u"},cloudSignedIn:function(){return !!(ctx.SB&&ctx.sbUser);},ledIsMember:function(){return !!(ctx.LED&&ctx.LED.role==="member");},mnCfg:{since:"2026-08-01",lastSync:Date.now()-2*3600e3},
     state:{tab:"calendar"},                        // 已经切走了
     setInterval:function(f){fn=f;return 7;},clearInterval:function(){cleared++;},
     mnSync:function(){},pLog:function(){}};

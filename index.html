@@ -16,6 +16,7 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15171c">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" async></script>
+<script src="js/meowly-sync.js"></script>
 
 <style>
   :root{
@@ -5768,6 +5769,7 @@ margin-left: -22px;
   function load(k,d){try{var v=LS.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
   // 副屏模式：同一个 app 以 ?solo=1 装进 iframe 当第二个阅读窗口
   var SOLO=false;try{SOLO=(new URLSearchParams(location.search).get("solo")==="1");}catch(e){}
+  var SYNC_KIND=pickSyncDriver(location.hostname,(function(){try{return new URLSearchParams(location.search);}catch(e){return null;}})()),LEGACY_READONLY=false;
   var SOLO_SKIP={tt_tab:1,tt_rdbook:1,tt_rdzen:1,tt_rdbi:1,tt_rdnotes:1,tt_rdtoc:1,tt_rdsplit:1,tt_pomorun:1};
   // localStorage 满了会抛 QuotaExceededError。
   // 原来这里是 catch(e){} —— 一声不吭地吞掉：内存里的东西还在，页面看着一切正常，
@@ -5915,8 +5917,8 @@ margin-left: -22px;
     catch(e){try{lsWarn(k);}catch(_e){}return false;}
     if(lsFull&&k===lsFullKey){lsFull=false;lsFullKey=null;}   // 刚才存不下的那个键现在存进去了 → 解除，恢复上云
     try{markLocal(k);}catch(e){}      // 记一笔「这个键是本机改的」——拉取时靠它别被云端的旧值盖回去
-    if(LED&&!ledApplying&&(LEDGER_KEYS[k]||k==="tt_mncfg"))try{ledPushSoon();}catch(e){}   // 共享账本：只推变了的那几条
-    schedulePush(k);return true;}
+    if(!LEGACY_READONLY&&LED&&!ledApplying&&(LEDGER_KEYS[k]||k==="tt_mncfg"))try{ledPushSoon();}catch(e){}   // 共享账本：只推变了的那几条
+    schedulePush(k);syncSaved(k);return true;}
   function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
   // 这个标签页的身份证。同一个人可能开着好几个网页（分屏副屏、划词小窗、手滑开的第二个），
   // 它们共用一份 localStorage —— 番茄钟得认准"归谁管"，否则每个都自己跑一份、结束时各记一条。
@@ -12078,7 +12080,7 @@ margin-left: -22px;
 
   // ================= 音频存哪：本机 IndexedDB / Supabase 私有桶 =================
   var LT_BUCKET="recaudio";
-  function ltCloudPath(id){return (sbUser?sbUser.id:"anon")+"/"+id;}
+  function ltCloudPath(id){return (cloudUserId()||"anon")+"/"+id;}
   function ltBucketMsg(err){
     var m=String((err&&err.message)||err||"");
     if(/not *found|bucket|does not exist/i.test(m))
@@ -12086,14 +12088,14 @@ margin-left: -22px;
         "名字填 "+LT_BUCKET+"，Public 关掉（要私有），建好再传一次。原始报错："+m;
     return m;}
   async function ltUploadCloud(id,blob){
-    if(!SB||!sbUser)throw new Error("还没登录云同步 —— 去设置里用 Google 登录后再选「云端」。");
+    if(!cloudSignedIn())throw new Error("还没登录云同步 —— 去设置里用 Google 登录后再选「云端」。");
     var p=ltCloudPath(id);
-    var r=await SB.storage.from(LT_BUCKET).upload(p,blob,{upsert:true,contentType:(blob&&blob.type)||"audio/mpeg"});
+    var r=await cloudStore(LT_BUCKET).upload(p,blob,{upsert:true,contentType:(blob&&blob.type)||"audio/mpeg"});
     if(r.error)throw new Error(ltBucketMsg(r.error));
     return p;}
   async function ltCloudURL(p){
-    if(!SB||!sbUser||!p)return null;
-    try{var r=await SB.storage.from(LT_BUCKET).createSignedUrl(p,60*60*6);
+    if(!cloudSignedIn()||!p)return null;
+    try{var r=await cloudStore(LT_BUCKET).createSignedUrl(p,60*60*6);
       if(r.error)return null;
       return (r.data&&r.data.signedUrl)||null;}catch(e){return null;}}
   // 手机第一次从云端听某条时，后台把音频抓回来存进本机 IndexedDB。
@@ -12110,8 +12112,8 @@ margin-left: -22px;
     }catch(e){}
     finally{delete ltCaching[id];}}
   async function ltDropCloud(p){
-    if(!SB||!sbUser||!p)return;
-    try{await SB.storage.from(LT_BUCKET).remove([p]);}catch(e){}}
+    if(!cloudSignedIn()||!p)return;
+    try{await cloudStore(LT_BUCKET).remove([p]);}catch(e){}}
 
   // ================= 播放引擎 =================
   function ltLine(){return (ltCur&&ltCur.lines&&ltCur.lines[ltIdx])||null;}
@@ -17724,7 +17726,7 @@ margin-left: -22px;
   // 手机上一次 select+upsert 超过 1.5 秒是常事，那时第二次 pushCloud 会在第一次还没落地时启动：
   // 两条并发的「读云端→合并→写回」，后写的赢，可能把先一轮刚捡回来的整盘冲掉。
   var pushing=false;
-  function pushCloud(){if(!SB||!sbUser)return;
+  function pushCloud(){if(LEGACY_READONLY){legacyReadonlyNote();return;}if(!SB||!sbUser)return;
     // 上一次还在路上：不能就这么算了 —— 那样这次的改动谁也不会再推。排到它后面去。
     if(pushing){if(pushTimer)clearTimeout(pushTimer);pushTimer=setTimeout(pushCloud,1500);return;}
     pushing=true;var pushT0=Date.now();sbStatus("上传中…");
@@ -17951,15 +17953,10 @@ margin-left: -22px;
   // 找 Edge Function 要一个新鲜 token。函数没部署 / 没存过 refresh token 都会走到 catch，安静退回旧方式。
   var gBrokerT=null,gBrokerDead=0;
   function gcalBroker(){
-    if(!SB||!sbUser||!sbUrl)return Promise.resolve(null);
+    if(!cloudSignedIn())return Promise.resolve(null);
     if(Date.now()<gBrokerDead)return Promise.resolve(null);      // 刚失败过，别每分钟捶它
     if(gBrokerT)return gBrokerT;                                  // 同一时刻只发一个请求
-    gBrokerT=SB.auth.getSession().then(function(r){
-      var s=r&&r.data&&r.data.session;if(!s)return null;
-      return fetch(sbUrl.replace(/\/+$/,"")+"/functions/v1/gcal-token",{
-        method:"POST",headers:{Authorization:"Bearer "+s.access_token,apikey:sbKey,"Content-Type":"application/json"}})
-        .then(function(res){return res.json().then(function(j){return{ok:res.ok,st:res.status,j:j};});});
-    }).then(function(o){
+    gBrokerT=gcalTokenRequest().then(function(o){
       gBrokerT=null;
       if(!o)return null;
       if(o.ok&&o.j&&o.j.access_token){
@@ -17977,7 +17974,7 @@ margin-left: -22px;
   function gcalRenew(quiet){
     var s=load("tt_gtok",null);
     if(s&&s.t&&s.exp>Date.now()+60000){gToken=s.t;return Promise.resolve(gToken);}
-    if(!load("tt_gcal","")&&!sbUser)return Promise.resolve(null);
+    if(!load("tt_gcal","")&&!cloudSignedIn())return Promise.resolve(null);
     return gcalBroker().then(function(t){
       if(t||quiet)return t;
       trySilentGcal();                                   // 没有中转就退回老办法（多半会失败，然后提示你点一下）
@@ -18007,7 +18004,59 @@ margin-left: -22px;
     try{renderPomoLog();}catch(e){}
   })();
   document.getElementById("acct-login").addEventListener("click",cloudAuthClick);
-  if(!SOLO)(function waitSb(n){if(window.supabase){initSupabase();}else if(n<50){setTimeout(function(){waitSb(n+1);},150);}else sbSettled=true;})(0);
+  if(!SOLO&&SYNC_KIND==="legacy")(function waitSb(n){if(window.supabase){initSupabase();}else if(n<50){setTimeout(function(){waitSb(n+1);},150);}else sbSettled=true;})(0);
+  // ==== syncdrv:begin ====
+  // 同步驱动：把所有「直接碰 Supabase」的地方收在这里。legacy = 原来的 Supabase 写法（行为不变）；
+  // meowly = 新服务端的逐条同步（后续任务再填，这里先给安全值）。别处不要再新写 SB./sbUser 的用法。
+  function pickSyncDriver(hostname,params){
+    var h=String(hostname||"").toLowerCase();
+    if(h==="meowly.goalong.nz")return "meowly";
+    var local=(h==="localhost"||h==="127.0.0.1"),staging=(h==="meowly-staging.goalong.nz");
+    var q=null;try{q=params&&params.get?params.get("sync"):null;}catch(e){}
+    if(local||staging){
+      if(q==="legacy")return "legacy";
+      return "meowly";}
+    return "legacy";}
+  function isMeowlyDriver(){return SYNC_KIND==="meowly";}
+  function cloudSignedIn(){
+    if(SYNC_KIND==="legacy")return !!(SB&&sbUser);
+    return false;}
+  // 调 Edge Function 前的闸：legacy 还要有 sbUrl（设置里清空网址后 SB/sbUser 仍在，直到刷新）
+  function cloudFnReady(){return SYNC_KIND==="legacy"?!!(SB&&sbUser&&sbUrl):cloudSignedIn();}
+  function cloudUserId(){return (SYNC_KIND==="legacy"&&sbUser&&sbUser.id)||"";}
+  function cloudEmail(){return (SYNC_KIND==="legacy"&&sbUser&&sbUser.email)||"";}
+  function cloudStore(bucket){
+    if(SYNC_KIND==="legacy")return SB.storage.from(bucket);
+    var nope=function(){return Promise.resolve({data:null,error:{message:"未登录"}});};
+    return {upload:nope,download:nope,list:nope,createSignedUrl:nope,remove:nope};}
+  function gcalTokenRequest(){
+    if(SYNC_KIND!=="legacy")return Promise.resolve(null);
+    if(!SB||!sbUser||!sbUrl)return Promise.resolve(null);
+    return SB.auth.getSession().then(function(r){
+      var s=r&&r.data&&r.data.session;if(!s)return null;
+      return fetch(sbUrl.replace(/\/+$/,"")+"/functions/v1/gcal-token",{
+        method:"POST",headers:{Authorization:"Bearer "+s.access_token,apikey:sbKey,"Content-Type":"application/json"}})
+        .then(function(res){return res.json().then(function(j){return{ok:res.ok,st:res.status,j:j};});});
+    });}
+  function akahuRequest(body){
+    if(SYNC_KIND!=="legacy")return Promise.resolve({ok:false,j:{error:"no_auth"}});
+    if(!SB||!sbUser||!sbUrl)return Promise.reject(new Error("no_sburl"));   // 防御：mnSync 的闸已拦住；真到这里就走「连不上 Edge Function」分支，不发请求
+    return SB.auth.getSession().then(function(r){
+      var s=r&&r.data&&r.data.session;if(!s)throw new Error("no_session");
+      return fetch(sbUrl.replace(/\/+$/,"")+"/functions/v1/akahu-sync",{
+        method:"POST",
+        headers:{Authorization:"Bearer "+s.access_token,apikey:sbKey,"Content-Type":"application/json"},
+        body:body
+      }).then(function(res){return res.json().then(function(j){return{ok:res.ok,j:j};},
+        function(){return {ok:false,j:{error:"bad_response"}};});});
+    });}
+  function ledIsMember(){return !!(LED&&LED.role==="member");}
+  function syncSaved(k){}
+  function syncPullNow(){
+    if(SYNC_KIND==="legacy")pullCloud();
+    return Promise.resolve();}
+  function legacyReadonlyNote(){sbStatus("旧网站已只读（数据在新网站）",false);}
+  // ==== syncdrv:end ====
 
   // ---------- AI assistant (Gemini · 每人用自己的 key) ----------
   var aiOverlay=document.getElementById("ai-overlay"),aiInput=document.getElementById("ai-input"),aiResult=document.getElementById("ai-result");
@@ -18698,9 +18747,9 @@ margin-left: -22px;
     var el=document.getElementById("dict-setup");if(!el)return;
     var ao=dictCounts.oald,co=dictCounts.collins,lo=dictCounts.ldoce;
     var line='牛津(英→中) '+(ao?'<b>✓ '+ao.toLocaleString()+'</b>':trv('✗ 未加载'))+' · 朗文(英→中) '+(lo?'<b>✓ '+lo.toLocaleString()+'</b>':trv('✗ 未加载'))+' · 柯林斯(中→英) '+(co?'<b>✓ '+co.toLocaleString()+'</b>':trv('✗ 未加载'));
-    var loggedIn=(typeof SB!=="undefined"&&SB&&sbUser);
+    var loggedIn=cloudSignedIn();
     var btns='<label class="btn primary" style="cursor:pointer">📁 导入文件<input type="file" id="dict-file" accept=".gz" multiple hidden></label> <button class="btn" id="dict-dl">☁️ 从云端下载</button>';
-    if(loggedIn)btns+=' <button class="btn" id="dict-up">⬆️ 上传到云端</button> <button class="btn" id="dict-sqlbtn">① 配置云端(SQL)</button>';
+    if(loggedIn)btns+=' <button class="btn" id="dict-up">⬆️ 上传到云端</button>'+(SYNC_KIND==="legacy"?' <button class="btn" id="dict-sqlbtn">① 配置云端(SQL)</button>':'');
     el.innerHTML=line+'<div>'+btns+'</div>'+
       '<div id="dict-sql" style="display:none;margin-top:10px"><div style="color:var(--muted);margin-bottom:4px">把这段贴到 Supabase → SQL Editor 运行一次（建私有桶 + 只授权你自己），然后回来点「⬆️ 上传到云端」：</div><textarea readonly style="width:100%;height:130px;font-family:monospace;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:8px;background:var(--surface);color:var(--text)"></textarea><button class="btn" id="dict-sqlcopy" style="margin-top:6px">复制 SQL</button></div>'+
       '<div id="dict-prog" style="margin-top:8px;color:var(--muted)"></div>';
@@ -18726,7 +18775,7 @@ margin-left: -22px;
     renderDictSetup();dictProg("✓ 加载完成，可以查词了");}
 
   async function cloudDownloadDicts(){
-    if(!SB||!sbUser){dictProg("请先在 ⚙️设置 → 云同步 用 Google 登录，再点下载。");return;}
+    if(!cloudSignedIn()){dictProg("请先在 ⚙️设置 → 云同步 用 Google 登录，再点下载。");return;}
     // 只补这台设备还没有的那几本（比如新加的朗文），已有的不重下；全都有了才问要不要整套重下。
     var loaded=DICT_STORES.filter(function(s){return dictCounts[s]>0;});
     var todo=DICT_STORES.filter(function(s){return !dictCounts[s];});
@@ -18742,7 +18791,7 @@ margin-left: -22px;
       for(var p=0;p<parts.length;p++){
         dictProg("下载 "+srcName(store)+(parts.length>1?"（"+(p+1)+"/"+parts.length+"）":"")+" …约 "+Math.round((DICT_MB[store]||0)/parts.length)+"MB，稍等");
         try{
-          var r=await SB.storage.from("dict").download(parts[p]);
+          var r=await cloudStore("dict").download(parts[p]);
           if(r.error){okAll=false;miss.push(srcName(store));break;}     // 云端还没有这本：跳过，别的照下
           await loadDictBlob(store,r.data,function(n){dictProg("写入 "+srcName(store)+"："+n.toLocaleString()+" 词…");});
         }catch(err){dictProg("下载失败："+String(err&&err.message||err));renderDictSetup();return;}}
@@ -18767,12 +18816,12 @@ margin-left: -22px;
       else pack();};
     rq.onerror=function(){rej(rq.error);};});});}
   async function uploadDictToCloud(){
-    if(!SB||!sbUser){dictProg("请先在 ⚙️设置 → 云同步 用 Google 登录，再上传。");return;}
+    if(!cloudSignedIn()){dictProg("请先在 ⚙️设置 → 云同步 用 Google 登录，再上传。");return;}
     var stores=DICT_STORES.filter(function(s){return importedBlobs[s]||dictCounts[s]>0;});
     if(!stores.length){dictProg("先用「📁 导入文件」把词典载入，再点上传。");return;}
     // 云端已经有的那几本不重传（加朗文时不该把牛津柯林斯再传一遍）；全都有了才问要不要整套重传
     var inCloud={};
-    try{var ls=await SB.storage.from("dict").list("",{limit:100});
+    try{var ls=await cloudStore("dict").list("",{limit:100});
       if(ls&&ls.data)ls.data.forEach(function(f){inCloud[f.name]=f;});}catch(e){}
     var todo=stores.filter(function(s){return DICT_FILES[s].some(function(n){return !inCloud[n];});});
     if(!todo.length){
@@ -18791,7 +18840,7 @@ margin-left: -22px;
         var mine=importedBlobs[store]||{},blob=mine[jb.n];
         if(!blob){dictProg("打包 "+jb.n+"（从本机词典生成，稍等）…");blob=await blobFromStore(store,jb.pi,jb.np);}
         dictProg("上传 "+jb.n+" 到云端…（"+(i+1)+"/"+jobs.length+"）");
-        var r=await SB.storage.from("dict").upload(jb.n,blob,{upsert:true,contentType:"application/gzip"});
+        var r=await cloudStore("dict").upload(jb.n,blob,{upsert:true,contentType:"application/gzip"});
         if(r.error){dictProg("上传失败："+r.error.message+"　—— 多半是还没跑配置 SQL");showCloudSQL();return;}
       }catch(err){dictProg("上传失败："+String(err&&err.message||err));showCloudSQL();return;}}
     dictProg("✓ 已上传到云端。现在手机/其他设备登录后，点「☁️ 从云端下载」就能用了。");}
@@ -24731,7 +24780,7 @@ margin-left: -22px;
   function shStatus(t,bad){
     var el=document.getElementById("sh-status");
     if(el){el.textContent=t||"";el.style.color=bad?"var(--danger)":"var(--muted)";}}
-  function shareUp(){
+  function shareUp(){if(LEGACY_READONLY){legacyReadonlyNote();return Promise.resolve();}
     if(!SB||!sbUser){shStatus("要先在 ⚙️设置 → ☁️云同步 里用 Google 登录",true);return Promise.resolve();}
     shStatus("上传中…");
     return SB.from("shares").upsert({owner_id:sbUser.id,kind:"recipes",owner_email:sbUser.email||"",
@@ -25121,7 +25170,7 @@ margin-left: -22px;
       document.getElementById("food-tabs").addEventListener("click",function(e){
         var b=e.target.closest("[data-ft]");if(!b)return;
         foodTab=b.getAttribute("data-ft");save("tt_foodtab",foodTab);renderFood();
-        if(foodTab==="share"&&shareOn&&SB&&sbUser)shareDown();});
+        if(foodTab==="share"&&shareOn&&cloudSignedIn())shareDown();});
       var fq=document.getElementById("food-q");
       var ft=null;
       fq.addEventListener("input",function(){var v=this.value;
@@ -25282,7 +25331,7 @@ margin-left: -22px;
     }
     renderFood();
     pubFetch().then(function(){if(state.tab==="food")renderFood();});     // 拉一次公共菜谱（10 分钟内用缓存）
-    if(shareOn&&SB&&sbUser&&foodTab==="share")shareDown();}
+    if(shareOn&&cloudSignedIn()&&foodTab==="share")shareDown();}
 
   // ---------- 税务（新西兰：PAYE / ACC / GST） ----------
   var TX_BRACKETS=[{min:0,max:15600,rate:10.5},{min:15600,max:53500,rate:17.5},{min:53500,max:78100,rate:30},{min:78100,max:180000,rate:33},{min:180000,max:null,rate:39}];
@@ -26229,8 +26278,8 @@ margin-left: -22px;
   var MN_AUTO_GAP=3600000,mnAutoTimer=null,mnAutoTry=0;
   function mnAutoSync(why){
     if(SOLO||mnBusy)return false;
-    if(LED&&LED.role==="member")return false;
-    if(!SB||!sbUser)return false;
+    if(ledIsMember())return false;
+    if(!cloudSignedIn())return false;
     if(!mnCfg.since||!mnCfg.lastSync)return false;        // 起始日期没定过 / 从没同步过：那一步得先问你，不能替你默认
     // mnCfg.lastSync 记的是「上次**成功**」—— 只拿它当闸门的话，失败反而变成唯一让闸门永远开着的状态：
     // Akahu 授权被撤、函数没部署这种能挂好几天的错，会变成每 10 分钟白打一次接口、状态栏每 10 分钟刷一次红字，
@@ -26259,11 +26308,11 @@ margin-left: -22px;
     try{mnAutoSync("visible");}catch(e){}});
   // 起始日期定了就直接从那天要，不用先拉一大堆再在本地扔掉
   function mnSync(){
-    if(LED&&LED.role==="member"){
+    if(ledIsMember()){
       mnStatus("银行流水由 "+esc(ledOwnerName())+" 那边同步 —— 这里拉的是共享账本里最新的。");
       return ledPull(false).then(function(){});}
     if(mnBusy){mnStatus("上一次同步还没回来，等一下…");return Promise.resolve();}
-    if(!SB||!sbUser||!sbUrl){
+    if(!cloudFnReady()){
       mnStatus("要先登录才能同步 —— 设置 → 👤 账号 → 用 Google 登录",true);
       return Promise.resolve();}
     mnBusy=true;mnBusyUI(true);mnStatus("同步中…");
@@ -26278,15 +26327,7 @@ margin-left: -22px;
       if(!mnBusy||myRun!==mnRunN)return;
       mnBusy=false;mnBusyUI(false);
       mnStatus("同步超时了（30 秒没回应）—— 再点一次试试",true);},30000);
-    return SB.auth.getSession().then(function(r){
-      var s=r&&r.data&&r.data.session;if(!s)throw new Error("no_session");
-      return fetch(sbUrl.replace(/\/+$/,"")+"/functions/v1/akahu-sync",{
-        method:"POST",
-        headers:{Authorization:"Bearer "+s.access_token,apikey:sbKey,"Content-Type":"application/json"},
-        body:JSON.stringify(mnCfg.since?{start:mnCfg.since+"T00:00:00Z"}:{})
-      }).then(function(res){return res.json().then(function(j){return{ok:res.ok,j:j};},
-        function(){return {ok:false,j:{error:"bad_response"}};});});
-    }).then(function(o){
+    return akahuRequest(JSON.stringify(mnCfg.since?{start:mnCfg.since+"T00:00:00Z"}:{})).then(function(o){
       clearTimeout(guard);
       if(myRun!==mnRunN)return;                // 迟到的那一发：位置早让出去了，别再抢界面
       mnBusy=false;mnBusyUI(false);
