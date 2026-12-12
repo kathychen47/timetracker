@@ -3034,6 +3034,32 @@ T("恢复界面：未登录/只读/超大/坏 JSON 都不写；确认后才写�
   });
 });
 
+// 记账页两处「先配 Edge Function」的提示：meowly 驱动下不能再叫人去配 supabase/AKAHU.md，legacy 一字不变。
+// 从 index.html 里切出 mnRender 空账本那句 和 mnInit 的「还没同步过」那句，放进 vm 里按驱动各跑一遍。
+T("记账页同步提示（按驱动）", function (ok) {
+  var s0 = ln('body.innerHTML=\'<div class="mn-empty">还没有任何流水');
+  var s1 = ln("</div>';", s0);
+  var emptyCode = src.slice(s0, s1 + 1).join(NL);
+  var st = src[ln('mnStatus(SYNC_KIND==="meowly"?"还没同步过')].trim();
+  function run(kind) {
+    var c = { SYNC_KIND: kind, body: { innerHTML: "" }, mnCfg: { lastSync: 0 }, out: [], mnStatus: function (t) { c.out.push(t); } };
+    vm.createContext(c);
+    vm.runInContext(emptyCode + NL + st, c);
+    return { empty: c.body.innerHTML, status: c.out[0] };
+  }
+  var m = run("meowly"), l = run("legacy");
+  var bad = /supabase|Edge Function|AKAHU\.md/i;
+  ok(!bad.test(m.empty) && !bad.test(m.status), "meowly：不再提 supabase / Edge Function / AKAHU.md");
+  ok(m.empty.indexOf("点「🔄 同步」从银行拉流水（银行账户由账号主人在服务器上连好）。<br>") >= 0, "meowly 空账本新句子：" + m.empty);
+  ok(m.status === "还没同步过 —— 点 🔄 同步从银行拉流水", "meowly 状态行新句子：" + m.status);
+  ok(l.empty.indexOf("点「🔄 同步」从 Westpac 拉（要先照 supabase/AKAHU.md 配好）。<br>") >= 0, "legacy 空账本旧句子不变");
+  ok(l.status === "还没同步过 —— 点 🔄 同步（要先照 <code>supabase/AKAHU.md</code> 配好 Edge Function）", "legacy 状态行旧句子不变");
+  // 英文表：新两句整句有译文，旧句译文保留
+  ok(SRC.indexOf('"点「🔄 同步」从银行拉流水（银行账户由账号主人在服务器上连好）。":"Tap “🔄 Sync” to pull transactions from the bank (the account owner connects the bank on the server).",') >= 0, "en 表：空账本新句");
+  ok(SRC.indexOf('"还没同步过 —— 点 🔄 同步从银行拉流水":"Never synced — tap 🔄 Sync to pull transactions from the bank",') >= 0, "en 表：状态行新句");
+  ok(SRC.indexOf('"点「🔄 同步」从 Westpac 拉（要先照 supabase/AKAHU.md 配好）。":') >= 0, "en 表：旧句译文保留");
+});
+
 Promise.all(pending).then(function () {
   console.log("syncdrv：通过 " + pass + "  失败 " + fail);
   process.exit(fail ? 1 : 0);

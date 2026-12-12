@@ -7791,6 +7791,7 @@ margin-left: -22px;
     "点「用 Google 登录」开始同步（同时会连上 Google 日历，不用再单独登录）":"Tap \"Sign in with Google\" to start syncing (this also connects Google Calendar — no separate sign-in)",
     "点「📄 导入文件」拖一个 CSV / xlsx 进来。":"Tap “📄 Import file” and drop in a CSV / xlsx.",
     "点「🔄 同步」从 Westpac 拉（要先照 supabase/AKAHU.md 配好）。":"Tap “🔄 Sync” to pull from Westpac (set up supabase/AKAHU.md first).",
+    "点「🔄 同步」从银行拉流水（银行账户由账号主人在服务器上连好）。":"Tap “🔄 Sync” to pull transactions from the bank (the account owner connects the bank on the server).",
     "点「＋ 记一笔」自己记一笔。":"Tap “＋ Add entry” to log one yourself.",
     "点一下切开关，":"Click to toggle. ",
     "点一下只看这个账户":"Click to see only this account",
@@ -8243,6 +8244,7 @@ margin-left: -22px;
     "还没加过。":"None added yet.",
     "还没同步过":"Never synced",
     "还没同步过 —— 点 🔄 同步（要先照":"Never synced — tap 🔄 Sync (follow",
+    "还没同步过 —— 点 🔄 同步从银行拉流水":"Never synced — tap 🔄 Sync to pull transactions from the bank",
     "还没填 Gemini API Key":"No Gemini API key yet",
     "还没填过路径，点这里填一次":"No path saved yet — click here to set it once",
     "还没存下任何历史事件。":"Nothing archived yet.",
@@ -28351,7 +28353,7 @@ margin-left: -22px;
     if(!mnTxns.length){
       body.innerHTML='<div class="mn-empty">还没有任何流水。<br>'+
         '点「＋ 记一笔」自己记一笔。<br>'+
-        '点「🔄 同步」从 Westpac 拉（要先照 supabase/AKAHU.md 配好）。<br>'+
+        (SYNC_KIND==="meowly"?'点「🔄 同步」从银行拉流水（银行账户由账号主人在服务器上连好）。<br>':'点「🔄 同步」从 Westpac 拉（要先照 supabase/AKAHU.md 配好）。<br>')+
         '点「📄 导入文件」拖一个 CSV / xlsx 进来。</div>';
       return;}
 
@@ -29549,7 +29551,7 @@ margin-left: -22px;
       }
     }
     mnRender();
-    if(!mnCfg.lastSync)mnStatus("还没同步过 —— 点 🔄 同步（要先照 <code>supabase/AKAHU.md</code> 配好 Edge Function）");
+    if(!mnCfg.lastSync)mnStatus(SYNC_KIND==="meowly"?"还没同步过 —— 点 🔄 同步从银行拉流水":"还没同步过 —— 点 🔄 同步（要先照 <code>supabase/AKAHU.md</code> 配好 Edge Function）");
     // 两个分支各自拼成**一句完整的话**：
     // 写成 A+(cond?B:"") 的话，模板抽取器会得到两条残句，
     // 而页面上它们是同一个文本节点 —— 哪条都对不上。
