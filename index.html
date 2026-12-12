@@ -18399,6 +18399,8 @@ margin-left: -22px;
     lastSync:"银行同步时间",impN:"导入批次",payerRules:"内置识别规则",alias:"显示名替换",piiMoved:"个人规则迁移"};
   var MEOWLY_HIST_QUIET={lastSync:1,impN:1,learned:1,piiMoved:1};
   var MEOWLY_FAIL_CODE={csrf:"请求被安全检查挡下了，刷新页面再试",internal:"服务器出错了，过一会儿再试"};
+  // 服务器的中文原因优先；它没给（只剩 HTTP 状态码 / 空）时才用这里的
+  var MEOWLY_FAIL_FALLBACK={already_shared:"你已经在共享账本里了，不能再开一个",last_owner:"你是唯一的所有者，不能退出，先把所有者交给别人"};
   var MEOWLY_AUDIO_MISS="云端音频取不回来（可能登录过期、离线，或者服务器上已经没有了）。文字都在，可以只看不听。";
   var meowlyGcalBack=false,meowlyMembers={},meowlyMembersErr={},meowlyMembersSeq={},meowlyHist=null,meowlyHistOpen=false,meowlyHistSeq=0,
       meowlyAudioSrc="",meowlyAudioEl=null;
@@ -18409,6 +18411,7 @@ margin-left: -22px;
     var m=String((r&&typeof r==="object")?(r.message||""):(r||"")),code=(r&&typeof r.code==="string")?r.code:"";
     if(meowlyOwn(MEOWLY_FAIL_CODE,code))return MEOWLY_FAIL_CODE[code];
     var h=/^HTTP (\d{3})$/.exec(m);
+    if((h||!m)&&meowlyOwn(MEOWLY_FAIL_FALLBACK,code))return MEOWLY_FAIL_FALLBACK[code];
     if(!h)return m||"未知原因";
     var st=+h[1];
     if(st===401)return "登录过期了，重新登录一下";
@@ -18557,15 +18560,20 @@ margin-left: -22px;
     var h='<div class="panel led-panel" data-mspbox="ledger">';
     if(!cloudSignedIn())return h+'<p>要先登录：设置 → 👤 账号 → 用 Google 登录。</p></div>';
     var sp=meowlyMySpace("ledger");
-    if(!sp)return h+'<p>现在没有共享账本。新网站上开共享账本的功能之后再做。</p></div>';
+    if(!sp)return h+'<h3>共享账本</h3><p>把你的账本放进共享空间，和家人一起记。一起共享的：流水、税务记录、分类和规则、周期记账、银行账户；各看各的：币种、汇率、时间范围。</p>'+
+      meowlyStartForm("开始共享")+'</div>';
     h+='<h3>共享账本</h3><p>这本账在共享空间「'+esc(sp.name)+'」里，你的角色：'+esc(meowlyRoleName(sp.role))+'。'+
       '一起共享的：流水、税务记录、分类和规则、周期记账、银行账户；各看各的：币种、汇率、时间范围。</p>';
-    if(sp.role!=="owner")h+='<p class="led-note">银行流水由账本的所有者那边同步，你这边点 🔄 同步拉的是共享账本里最新的。'+
-      '要退出共享，请所有者在名单上点「停止共享」。</p>';
+    if(sp.role!=="owner")h+='<p class="led-note">银行流水由账本的所有者那边同步，你这边点 🔄 同步拉的是共享账本里最新的。</p>'+
+      '<p><button class="btn" type="button" data-msp="leave">退出共享</button></p>';
     h+='<div id="msp-list">'+meowlyMembersBox(sp,MEOWLY_LEDGER_OPT,"读取中…")+'</div><div class="led-msg" id="msp-msg"></div>';
     h+='<h3 class="led-hh">历史记录 <button class="btn" type="button" data-msp="hist">'+(meowlyHistOpen?"刷新":"看看谁做了啥")+'</button></h3>';
     if(meowlyHistOpen)h+=(meowlyHist&&meowlyHist.space===sp.id)?meowlyHistHtml(meowlyHist.entries,meowlyNames(sp.id)):'<div class="led-empty">读取中…</div>';
     return h+'</div>';}
+  // 还没有自己的共享空间时的表单：对方邮箱 + 开始按钮 + 消息栏（账本「开始共享」、菜谱「开始分享」共用）
+  function meowlyStartForm(label){
+    return '<div class="led-form"><input class="tx-in" id="msp-email" type="email" placeholder="对方登录用的 Google 邮箱">'+
+      '<button class="btn primary" type="button" data-msp="start">'+esc(label)+'</button></div><div class="led-msg" id="msp-msg"></div>';}
   function meowlyLedgerRedraw(keep){
     if(!mnRulesWin||mnWinBtn!=="mn-share")return;
     var b=document.getElementById("wbtool-body");if(!b)return;
@@ -18583,7 +18591,9 @@ margin-left: -22px;
       var b=e.target&&e.target.closest?e.target.closest("[data-msp]"):null;
       if(!b||!mnRulesWin||mnWinBtn!=="mn-share")return;
       e.preventDefault();
-      var sp=meowlyMySpace("ledger");if(sp)meowlySpaceAct(b.getAttribute("data-msp"),b,sp,"editor",meowlyLedgerRedraw);});
+      var sp=meowlyMySpace("ledger"),act=b.getAttribute("data-msp");
+      if(sp)meowlySpaceAct(act,b,sp,"editor",meowlyLedgerRedraw);
+      else if(act==="start")meowlyStartShare("ledger",b);});
     var sb=document.getElementById("mn-share");
     if(sb)sb.addEventListener("click",function(){
       if(mnRulesWin&&mnWinBtn==="mn-share"){wbtClose();return;}
@@ -18624,6 +18634,12 @@ margin-left: -22px;
         var em=el.getAttribute("data-email")||"";
         return api.revokeInvite(space.id,em).then(after(function(cur){
           return {members:list(cur.members),invites:list(cur.invites).filter(function(v){return !v||v.email!==em;})};},"已撤回给 "+em+" 的邀请"));}
+      if(act==="leave"){
+        return ttConfirm("退出共享账本？你这边回到加入之前自己的记账（没有就是空的）；要回来请所有者再把你加进名单。",{danger:true,anchor:el}).then(function(yes){
+          if(!yes)return null;
+          return api.removeMember(space.id,cloudUserId()).then(function(r){
+            if(!(r&&r.ok)){fail(r);return null;}
+            return meowlyFlush().then(function(){redraw();say("已经退出共享账本，你这边回到加入之前自己的记账（没有就是空的）；要回来请所有者再把你加进名单。");});});});}
       if(act==="hist"){
         var hn=++meowlyHistSeq;                          // 连点「刷新」：只认最后一次
         var no=function(why){if(hn!==meowlyHistSeq)return;meowlyHistOpen=false;redraw();say("历史读不出来："+why,true);};
@@ -18639,6 +18655,39 @@ margin-left: -22px;
     var free=function(){el.disabled=false;};
     var p;try{p=run();}catch(e){p=Promise.reject(e);}
     return Promise.resolve(p).then(free,function(e){free();meowlyLog("名单上的按钮 "+act,e);fail(e);});}
+  // 开始共享（账本）/ 开始分享（菜谱）：同步要成功 → 建空间（把私人的内容放进去）→ 邀请对方 → 再同步换到新空间 → 重画。
+  // 顺序是死的：同步没成功不建；建失败不邀请；邀请失败说空间已经建好了。el 是被点的按钮，请求没回来前禁用
+  function meowlyStartShare(kind,el){
+    if(!meowlyApiReady()||!el||el.disabled)return Promise.resolve();
+    var box=el.closest?el.closest("[data-mspbox]"):null;
+    var say=function(t,err){
+      var b=(box&&document.body.contains(box))?box:document.querySelector('[data-mspbox="'+kind+'"]');
+      var m=b&&b.querySelector("#msp-msg");if(m){m.textContent=t||"";m.className="led-msg"+(err?" err":"");}};
+    var inp=box&&box.querySelector("#msp-email"),email=String((inp&&inp.value)||"").trim().toLowerCase();
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){say("邮箱格式不对：填对方登录用的 Google 邮箱",true);return Promise.resolve();}
+    var mineEm=String(cloudEmail()||"").trim().toLowerCase();
+    if(mineEm&&email===mineEm){say("这是你自己的邮箱：填对方登录用的 Google 邮箱",true);return Promise.resolve();}
+    var redraw=function(){if(kind==="ledger")meowlyLedgerRedraw();else if(foodTab==="share")renderFood();};
+    var api=meowlyApi().spaces,n0=meowlyOkN;
+    el.disabled=true;say("准备中…");
+    var p=meowlyFlush().then(function(){
+      if(!(meowlyOkN>n0)){say("要联网、同步成功之后才能开始共享，等会儿再试",true);return null;}
+      return api.create(kind).then(function(r){
+        if(!(r&&r.ok&&r.data&&r.data.space)){say("没成功："+meowlyFailText(r),true);return null;}
+        var sp=r.data.space,copied=+r.data.copied||0;
+        return api.invite(sp.id,email,kind==="ledger"?"editor":"viewer").then(function(iv){
+          var bad=iv&&iv.ok?"":"共享空间建好了，但加人没成功："+meowlyFailText(iv)+"。在名单里再加一次";
+          if(iv&&iv.ok&&iv.data)meowlyMembersSet(sp.id,iv.data);
+          var n1=meowlyOkN;
+          return meowlyFlush().then(function(){
+            redraw();
+            var mine=kind==="ledger"?meowlyMySpace("ledger"):null;   // 账本窗口的名单要自己读一次（菜谱卡片重画时会读）
+            return mine&&meowlyApiReady()?meowlyMembersLoad(mine).then(function(){meowlyLedgerRedraw(true);}):null;
+          }).then(function(){
+            var synced=meowlyOkN>n1;
+            say(bad||(!synced?"共享空间建好了，但这台设备还没同步上：等状态显示「已同步」之后再"+(kind==="ledger"?"记账":"改菜谱"):kind==="ledger"?"开始共享了 ✓ 已放进共享账本 "+copied+" 条。让对方用这个邮箱登录新网站，打开记账页就行。":
+              "开始分享了 ✓ 对方用这个邮箱登录新网站，在「看看别人分享了什么」里就能看到。"),!!bad||!synced);});});});});
+    return p.then(function(){el.disabled=false;},function(e){el.disabled=false;meowlyLog("开始共享",e);say("没成功："+meowlyFailText(e),true);});}
   // 菜谱分享页顶部的卡片（替换 Supabase 分享和 SQL 两张卡片）：自己的菜谱空间和能看的人
   function meowlyShareCardHtml(){
     var h='<div class="sh-card" data-mspbox="recipes"><h4>把我的菜谱和点单分享出去</h4>';
@@ -18646,7 +18695,7 @@ margin-left: -22px;
     var sp=meowlyMySpace("recipes");
     h+=sp?('<div class="sh-note">你的菜谱和点单存在菜谱共享空间「'+esc(sp.name)+'」里，名单上的家人登录新网站就能看到（只能看，不能改）。</div>'+
         '<div id="msp-list">'+meowlyMembersBox(sp,MEOWLY_SHARE_OPT,"读取名单中…")+'</div><div class="led-msg" id="msp-msg"></div>')
-      :'<div class="sh-note">还没有菜谱共享空间（导入旧数据时会自动建）。</div>';
+      :'<div class="sh-note">把你的菜谱和点单分享给家人（对方只能看，不能改）。</div>'+meowlyStartForm("开始分享");
     return h+'<div class="sh-row" style="margin-top:10px"><button class="btn" id="sh-pull">看看别人分享了什么</button></div>'+
       '<div class="sh-note" id="sh-status"></div></div>';}
   // renderFoodShare 画完之后：读名单，回来只重画 #msp-list
@@ -18662,6 +18711,7 @@ margin-left: -22px;
   // #food-body 里点了名单上的按钮
   function meowlyShareAct(el){
     var sp=meowlyMySpace("recipes");
+    if(!sp&&el&&el.getAttribute("data-msp")==="start")return meowlyStartShare("recipes",el);
     if(!sp||!el)return Promise.resolve();
     return meowlySpaceAct(el.getAttribute("data-msp"),el,sp,"viewer",meowlyShareListRedraw);}
   // 「看看别人分享了什么」：别人分享来的菜谱随同步进 tt_sharedin，这里马上同步一轮（非负责人等负责人的「已同步」，最多 5 秒）再重读。

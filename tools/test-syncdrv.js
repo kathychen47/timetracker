@@ -269,7 +269,7 @@ function membersFixture() {
 function fakeApi() {
   var api = {
     calls: { sessions: 0, deleteSession: [], logout: 0, me: 0, loginUrl: [], storage: [], googleToken: 0, googleConnect: 0, akahu: [],
-      members: [], invite: [], removeMember: [], revokeInvite: [], history: [] },
+      members: [], invite: [], removeMember: [], revokeInvite: [], history: [], create: [], order: [] },
     sessionsResult: { ok: true, status: 200, data: { sessions: sessionList() } },
     deleteResult: { ok: true, status: 204, data: null },
     logoutResult: { ok: true, status: 204, data: null },
@@ -292,16 +292,18 @@ function fakeApi() {
     removeResult: { ok: true, status: 204, data: null },
     revokeResult: { ok: true, status: 204, data: null },
     historyResult: { ok: true, status: 200, data: { entries: [] } },
+    createResult: { ok: true, status: 201, data: { space: { id: "ns", kind: "ledger", name: "家庭账本", role: "owner" }, copied: 3 } },
     spaces: {
+      create: function (kind) { api.calls.create.push(kind); api.calls.order.push("create:" + kind); return Promise.resolve(api.createResult); },
       members: function (id) { api.calls.members.push(id); return Promise.resolve(api.membersResult); },
       invite: function (id, email, role) {
-        api.calls.invite.push([id, email, role]);
+        api.calls.invite.push([id, email, role]); api.calls.order.push("invite:" + id + ":" + email + ":" + role);
         if (api.inviteResult) return Promise.resolve(api.inviteResult);
         var d = membersFixture(); d.invites.push({ email: email, role: role });
         api.membersResult = { ok: true, status: 200, data: d };
         return Promise.resolve({ ok: true, status: 200, data: d });
       },
-      removeMember: function (id, uid) { api.calls.removeMember.push([id, uid]); return Promise.resolve(api.removeResult); },
+      removeMember: function (id, uid) { api.calls.removeMember.push([id, uid]); api.calls.order.push("remove:" + id + ":" + uid); return Promise.resolve(api.removeResult); },
       revokeInvite: function (id, email) { api.calls.revokeInvite.push([id, email]); return Promise.resolve(api.revokeResult); },
       history: function (id, q) { api.calls.history.push([id, q]); return Promise.resolve(api.historyResult); }
     }
@@ -1335,7 +1337,7 @@ T("meowly 共享账本窗口文案", function (ok) {
   ok(textOf(c, mkM().meowlyLedgerHtml()).textContent.indexOf("要先登录：设置 → 👤 账号 → 用 Google 登录。") >= 0, "没登录");
   var n = mkM();
   meU1(n);
-  ok(textOf(c, n.meowlyLedgerHtml()).textContent.indexOf("现在没有共享账本。新网站上开共享账本的功能之后再做。") >= 0, "没有账本");
+  ok(textOf(c, n.meowlyLedgerHtml()).textContent.indexOf("现在没有共享账本。新网站上开共享账本的功能之后再做。") < 0, "没有账本：不再说「之后再做」");
   var e = mkM({ lsInit: { tt_syncspaces: JSON.stringify([{ id: "l", kind: "ledger", role: "owner", name: "<img src=x>" }]) } });
   meU1(e);
   var eb = textOf(c, e.meowlyLedgerHtml());
@@ -1538,13 +1540,12 @@ T("meowly 没有菜谱空间时卡片说明会在导入时建", function (ok) {
   meU1(c);
   var fb = c.doc.getElementById("food-body");
   fb.innerHTML = c.meowlyShareCardHtml();
-  ok(fb.textContent.indexOf("还没有菜谱共享空间（导入旧数据时会自动建）。") >= 0, fb.textContent);
-  ok(!fb.querySelector("#msp-email"), "没有加人表单");
+  ok(fb.textContent.indexOf("还没有菜谱共享空间（导入旧数据时会自动建）。") < 0 && !!fb.querySelector('[data-msp="start"]'), "换成开始分享：" + fb.textContent);
   c.meowlyShareCardLoad();
   ok(c.api.calls.members.length === 0, "不读名单");
   var d = mkM({ lsInit: { tt_syncspaces: JSON.stringify([{ id: "r2", kind: "recipes", role: "viewer", name: "B 的菜谱" }]) } });
   meU1(d);
-  ok(textOf(d, d.meowlyShareCardHtml()).textContent.indexOf("还没有菜谱共享空间（导入旧数据时会自动建）。") >= 0, "只看得到别人的（viewer）：一样");
+  ok(!!textOf(d, d.meowlyShareCardHtml()).querySelector('[data-msp="start"]'), "只看得到别人的（viewer）：一样可以开始分享");
   var e = mkM({ lsInit: { tt_syncspaces: JSON.stringify([{ id: "r", kind: "recipes", role: "owner", name: "A 的菜谱" }]) } });
   ok(/还没登录/.test(textOf(e, e.meowlyShareCardHtml()).textContent), "没登录：先说要登录");
 });
@@ -1575,7 +1576,7 @@ T("meowly 空间表变了（同步来的 / 别的标签页的）：开着的共�
   ok(/你的角色：所有者/.test(body.textContent), "同步来的空间表：重画：" + body.textContent);
   c.LS.store.tt_syncspaces = "[]";
   c.meowlyOnStorage({ key: "tt_syncspaces", newValue: "[]" });
-  ok(/现在没有共享账本/.test(body.textContent), "别的标签页写的：也重画");
+  ok(!!body.querySelector('[data-msp="start"]'), "别的标签页写的：也重画");
   c.wbtClose();
   body.innerHTML = "X";
   c.meowlyHost.afterRemoteApply(["tt_syncspaces"]);
@@ -1880,8 +1881,212 @@ T("meowly 记账同步出错（U10 补）：2xx 正文不对不说离线；不�
 
 T("meowly 账本窗口：可编辑的人看到怎么退出共享", function (ok) {
   var c = mkL("editor");
-  ok(textOf(c, c.meowlyLedgerHtml()).textContent.indexOf("要退出共享，请所有者在名单上点「停止共享」") >= 0, "提示");
-  ok(textOf(c, mkL("owner").meowlyLedgerHtml()).textContent.indexOf("要退出共享") < 0, "所有者不用");
+  ok(textOf(c, c.meowlyLedgerHtml()).textContent.indexOf("要退出共享，请所有者在名单上点「停止共享」") < 0 && !!textOf(c, c.meowlyLedgerHtml()).querySelector('[data-msp="leave"]'), "换成退出共享按钮");
+  ok(!textOf(c, mkL("owner").meowlyLedgerHtml()).querySelector('[data-msp="leave"]'), "所有者看不到");
+});
+
+// ---- P1b：开始共享 / 退出共享 / 开始分享 ----
+var SHARE_MSG = "要联网、同步成功之后才能开始共享，等会儿再试";
+// 登录的 u1、没有任何账本 / 菜谱空间；客户端每次 pullNow 都「已同步」一次（okSync=false 时不同步上），顺序记在 api.calls.order
+function mkS(okSync) {
+  var c = mkM();
+  meU1(c);
+  var cl = fakeClient();
+  cl.pullNow = function () { cl.pulls++; c.api.calls.order.push("flush"); if (okSync !== false) c.meowlyHost.setStatus("已同步 ✓（09:30）", "ok"); return Promise.resolve(); };
+  c.meowlyClient = cl;
+  return c;
+}
+function spaceAfterCreate(c) {
+  c.api.spaces.create = (function (orig) { return function (k) {
+    return orig(k).then(function (r) { c.LS.store.tt_syncspaces = JSON.stringify([{ id: "ns", kind: "ledger", role: "owner", name: "家庭账本" }]); return r; });
+  }; })(c.api.spaces.create);
+}
+function openLedgerWin(c) { c.meowlyLedgerBind(); c.doc.getElementById("mn-share").click(); return c.doc.getElementById("wbtool-body"); }
+
+T("没有账本空间时显示开始共享表单", function (ok) {
+  var c = mkS(), body = openLedgerWin(c);
+  var t = body.textContent;
+  ok(t.indexOf("把你的账本放进共享空间，和家人一起记。一起共享的：流水、税务记录、分类和规则、周期记账、银行账户；各看各的：币种、汇率、时间范围。") >= 0, t);
+  var em = body.querySelector("#msp-email"), b = body.querySelector('[data-msp="start"]');
+  ok(em && em.getAttribute("placeholder") === "对方登录用的 Google 邮箱", "邮箱输入");
+  ok(b && b.textContent === "开始共享" && !!body.querySelector("#msp-msg"), "按钮和消息栏");
+  ok(!!body.querySelector('[data-mspbox="ledger"] [data-msp="start"]'), "在 data-mspbox 里");
+});
+
+T("开始共享：先同步，再建空间、加人、再同步，按顺序", function (ok) {
+  var c = mkS(), body = openLedgerWin(c);
+  body.querySelector("#msp-email").value = "  D@Example.TEST ";
+  var b = body.querySelector('[data-msp="start"]');
+  c.api.spaces.create = (function (orig) { return function (k) {
+    return orig(k).then(function (r) { c.LS.store.tt_syncspaces = JSON.stringify([{ id: "ns", kind: "ledger", role: "owner", name: "家庭账本" }]); return r; });
+  }; })(c.api.spaces.create);
+  b.click();
+  ok(b.disabled, "请求没回来前按钮禁用");
+  b.click();
+  return settle().then(function () {
+    ok(JSON.stringify(c.api.calls.order) === JSON.stringify(["flush", "create:ledger", "invite:ns:d@example.test:editor", "flush"]), JSON.stringify(c.api.calls.order));
+    ok(c.doc.getElementById("wbtool-body").querySelector('[data-msp="start"]') === null, "重画了：现在是有空间的窗口");
+    var lb = c.doc.getElementById("wbtool-body");
+    ok(lb.querySelector("#msp-list").textContent.indexOf("d@example.test · 等对方登录") >= 0 && !!lb.querySelector('[data-msp="inv"]'), "名单里有刚邀请的人和加人表单：" + lb.querySelector("#msp-list").textContent);
+    var m = c.doc.getElementById("wbtool-body").querySelector("#msp-msg").textContent;
+    ok(m === "开始共享了 ✓ 已放进共享账本 3 条。让对方用这个邮箱登录新网站，打开记账页就行。", m);
+  });
+});
+
+T("开始共享：邮箱不对什么都不发", function (ok) {
+  var c = mkS(), body = openLedgerWin(c);
+  body.querySelector("#msp-email").value = "nope";
+  body.querySelector('[data-msp="start"]').click();
+  return settle().then(function () {
+    ok(c.api.calls.order.length === 0, "什么请求都没发：" + JSON.stringify(c.api.calls.order));
+    ok(body.querySelector("#msp-msg").textContent === "邮箱格式不对：填对方登录用的 Google 邮箱", body.querySelector("#msp-msg").textContent);
+    ok(!body.querySelector('[data-msp="start"]').disabled, "按钮没卡住");
+  });
+});
+
+T("开始共享：同步没成功就不建空间", function (ok) {
+  var c = mkS(false), body = openLedgerWin(c);
+  body.querySelector("#msp-email").value = "d@example.test";
+  body.querySelector('[data-msp="start"]').click();
+  return settle().then(function () {
+    ok(JSON.stringify(c.api.calls.order) === '["flush"]', JSON.stringify(c.api.calls.order));
+    ok(body.querySelector("#msp-msg").textContent === SHARE_MSG, body.querySelector("#msp-msg").textContent);
+    var d = mkM(); meU1(d);                                     // 没有同步客户端：一样不建
+    var db = openLedgerWin(d);
+    db.querySelector("#msp-email").value = "d@example.test";
+    db.querySelector('[data-msp="start"]').click();
+    return settle().then(function () { ok(d.api.calls.create.length === 0 && db.querySelector("#msp-msg").textContent === SHARE_MSG, "没有客户端：不建"); });
+  });
+});
+
+T("开始共享：建空间 409 就不加人，说原因", function (ok) {
+  var c = mkS(), body = openLedgerWin(c);
+  c.api.createResult = { ok: false, kind: "conflict", status: 409, code: "already_shared", message: "你已经在共享账本里了" };
+  body.querySelector("#msp-email").value = "d@example.test";
+  body.querySelector('[data-msp="start"]').click();
+  return settle().then(function () {
+    ok(JSON.stringify(c.api.calls.order) === '["flush","create:ledger"]', JSON.stringify(c.api.calls.order));
+    ok(body.querySelector("#msp-msg").textContent === "没成功：你已经在共享账本里了" && body.querySelector("#msp-msg").className.indexOf("err") >= 0, body.querySelector("#msp-msg").textContent);
+    ok(!body.querySelector('[data-msp="start"]').disabled, "按钮放开");
+    ok(/已经在共享/.test(c.meowlyFailText({ code: "already_shared", message: "HTTP 409" })) && /所有者/.test(c.meowlyFailText({ code: "last_owner", message: "HTTP 409" })), "兜底中文");
+  });
+});
+
+T("开始共享：加人失败说空间已建好", function (ok) {
+  var c = mkS(), body = openLedgerWin(c);
+  spaceAfterCreate(c);
+  c.api.inviteResult = { ok: false, kind: "bad_request", status: 400, code: "bad_request", message: "邮箱不对" };
+  body.querySelector("#msp-email").value = "d@example.test";
+  body.querySelector('[data-msp="start"]').click();
+  return settle().then(function () {
+    ok(JSON.stringify(c.api.calls.order) === '["flush","create:ledger","invite:ns:d@example.test:editor","flush"]', JSON.stringify(c.api.calls.order));
+    var m = c.doc.getElementById("wbtool-body").querySelector("#msp-msg").textContent;
+    ok(m === "共享空间建好了，但加人没成功：邮箱不对。在名单里再加一次", m);
+    var lb = c.doc.getElementById("wbtool-body");
+    ok(c.api.calls.members.length === 1 && lb.querySelector("#msp-list").textContent.indexOf("读取中") < 0 && !!lb.querySelector('[data-msp="inv"]'), "名单读出来了，有加人表单：" + lb.querySelector("#msp-list").textContent);
+    ok(m === lb.querySelector("#msp-msg").textContent, "读名单后重画，消息还在");
+  });
+});
+
+T("编辑者看到退出共享按钮，所有者看不到", function (ok) {
+  var e = textOf(mkL("editor"), mkL("editor").meowlyLedgerHtml());
+  var b = e.querySelector('[data-msp="leave"]');
+  ok(b && b.textContent === "退出共享", "编辑者有");
+  ok(e.textContent.indexOf("银行流水由账本的所有者那边同步") >= 0, "银行流水那句还在");
+  ok(!textOf(mkL("owner"), mkL("owner").meowlyLedgerHtml()).querySelector('[data-msp="leave"]'), "所有者没有");
+});
+
+T("退出共享：确认后移除自己并同步；取消什么都不发", function (ok) {
+  var c = mkL("editor"), cl = fakeClient();
+  cl.pullNow = function () { c.api.calls.order.push("flush"); c.LS.store.tt_syncspaces = "[]"; return Promise.resolve(); };
+  c.meowlyClient = cl; c.meowlyMe = { id: "u2", email: "b@example.com", name: "B" };
+  var body = c.doc.getElementById("wbtool-body");
+  c.rec.confirmAnswer = false;
+  c.meowlyLedgerBind(); c.doc.getElementById("mn-share").click();
+  body.querySelector('[data-msp="leave"]').click();
+  return settle().then(function () {
+    ok(c.rec.confirms[0] === "退出共享账本？你这边回到加入之前自己的记账（没有就是空的）；要回来请所有者再把你加进名单。", c.rec.confirms[0]);
+    ok(c.api.calls.order.length === 0, "取消：什么都不发");
+    c.rec.confirmAnswer = true;
+    body.querySelector('[data-msp="leave"]').click();
+    return settle();
+  }).then(function () {
+    ok(JSON.stringify(c.api.calls.order) === '["remove:l:u2","flush"]', JSON.stringify(c.api.calls.order));
+    ok(body.querySelector("#msp-msg").textContent === "已经退出共享账本，你这边回到加入之前自己的记账（没有就是空的）；要回来请所有者再把你加进名单。", body.querySelector("#msp-msg").textContent);
+    ok(!!body.querySelector('[data-msp="start"]'), "重画：没有共享账本了");
+  });
+});
+
+T("开始共享：填自己的邮箱什么都不发", function (ok) {
+  var c = mkS(), body = openLedgerWin(c);
+  body.querySelector("#msp-email").value = " A@Example.COM ";
+  body.querySelector('[data-msp="start"]').click();
+  return settle().then(function () {
+    ok(c.api.calls.order.length === 0, "什么请求都没发：" + JSON.stringify(c.api.calls.order));
+    ok(body.querySelector("#msp-msg").textContent === "这是你自己的邮箱：填对方登录用的 Google 邮箱" && body.querySelector("#msp-msg").className.indexOf("err") >= 0, body.querySelector("#msp-msg").textContent);
+    ok(!body.querySelector('[data-msp="start"]').disabled, "按钮没卡住");
+  });
+});
+
+function mkSecondFlushFails(kind) {
+  var c = mkS(), n = 0;
+  c.meowlyClient.pullNow = function () { n++; c.api.calls.order.push("flush"); if (n === 1) c.meowlyHost.setStatus("已同步 ✓（09:30）", "ok"); return Promise.resolve(); };
+  if (kind === "recipes") c.api.createResult = { ok: true, status: 201, data: { space: { id: "rs", kind: "recipes", name: "A 的菜谱", role: "owner" }, copied: 0 } };
+  return c;
+}
+T("开始共享：建好后这台设备没同步上，提醒别记账", function (ok) {
+  var c = mkSecondFlushFails("ledger"), body = openLedgerWin(c);
+  spaceAfterCreate(c);
+  body.querySelector("#msp-email").value = "d@example.test";
+  body.querySelector('[data-msp="start"]').click();
+  return settle().then(function () {
+    var m = c.doc.getElementById("wbtool-body").querySelector("#msp-msg");
+    ok(m.textContent === "共享空间建好了，但这台设备还没同步上：等状态显示「已同步」之后再记账" && m.className.indexOf("err") >= 0, m.textContent);
+  });
+});
+T("开始分享：建好后这台设备没同步上，提醒别改菜谱", function (ok) {
+  var c = mkSecondFlushFails("recipes"), fb = c.doc.getElementById("food-body");
+  c.foodTab = "share";
+  fb.innerHTML = c.meowlyShareCardHtml();
+  fb.querySelector("#msp-email").value = "d@example.test";
+  c.meowlyShareAct(fb.querySelector('[data-msp="start"]'));
+  return settle().then(function () {
+    var m = fb.querySelector("#msp-msg").textContent;
+    ok(m === "共享空间建好了，但这台设备还没同步上：等状态显示「已同步」之后再改菜谱", m);
+  });
+});
+T("退出共享：没成功就说原因、按钮放开、不同步", function (ok) {
+  var c = mkL("editor"), cl = fakeClient();
+  cl.pullNow = function () { c.api.calls.order.push("flush"); return Promise.resolve(); };
+  c.meowlyClient = cl; c.meowlyMe = { id: "u2", email: "b@example.com", name: "B" };
+  c.api.removeResult = { ok: false, kind: "bad_request", status: 409, code: "last_owner", message: "不能移除唯一的所有者" };
+  c.rec.confirmAnswer = true;
+  c.meowlyLedgerBind(); c.doc.getElementById("mn-share").click();
+  var body = c.doc.getElementById("wbtool-body"), b = body.querySelector('[data-msp="leave"]');
+  b.click();
+  return settle().then(function () {
+    ok(JSON.stringify(c.api.calls.order) === '["remove:l:u2"]', JSON.stringify(c.api.calls.order));
+    var m = body.querySelector("#msp-msg");
+    ok(m.textContent.indexOf("没成功：") === 0 && m.className.indexOf("err") >= 0, m.textContent);
+    ok(!b.disabled, "按钮放开");
+  });
+});
+
+T("菜谱：没有自己的空间时显示开始分享，邀请角色是 viewer", function (ok) {
+  var c = mkS(), fb = c.doc.getElementById("food-body");
+  c.foodTab = "share";
+  fb.innerHTML = c.meowlyShareCardHtml();
+  ok(fb.textContent.indexOf("把你的菜谱和点单分享给家人（对方只能看，不能改）。") >= 0, fb.textContent);
+  var b = fb.querySelector('[data-msp="start"]');
+  ok(b && b.textContent === "开始分享" && !!fb.querySelector("#msp-email") && !!fb.querySelector("#msp-msg"), "表单");
+  c.api.createResult = { ok: true, status: 201, data: { space: { id: "rs", kind: "recipes", name: "A 的菜谱", role: "owner" }, copied: 0 } };
+  fb.querySelector("#msp-email").value = "d@example.test";
+  c.meowlyShareAct(b);
+  return settle().then(function () {
+    ok(JSON.stringify(c.api.calls.order) === JSON.stringify(["flush", "create:recipes", "invite:rs:d@example.test:viewer", "flush"]), JSON.stringify(c.api.calls.order));
+    ok(c.rec.renders === 1, "重画分享页");
+    ok(fb.querySelector("#msp-msg").textContent === "开始分享了 ✓ 对方用这个邮箱登录新网站，在「看看别人分享了什么」里就能看到。", fb.querySelector("#msp-msg").textContent);
+  });
 });
 
 // ---- Task 12 的调用点 ----
