@@ -18097,7 +18097,7 @@ margin-left: -22px;
     if(SYNC_KIND==="legacy")pullCloud();
     else if(meowlyClient)return meowlyClient.pullNow();
     return Promise.resolve();}
-  function legacyReadonlyNote(){sbStatus("旧网站已只读（数据在新网站）",false);}
+  function legacyReadonlyNote(){sbStatus("旧网站已只读（数据在新网站）",false);try{legacyTouchNote();}catch(e){}}   // 只读页上又改了东西（会走到这里）：未上传提醒跟着更新
   // ---- meowly 驱动（新网址）：启动、登录、离线、状态、保存通知、登录的设备 ----
   // 身份记两份：
   //   tt_syncme   = 现在登录的是谁 {id,email,name}。离线打开时靠它认人；退出登录、登录过期就删。
@@ -18323,7 +18323,8 @@ margin-left: -22px;
       else as.textContent="还没登录。点上面按钮用 Google 登录，开启多设备同步。";}
     ["set-sb-url","set-sb-key"].forEach(function(id){
       var el=document.getElementById(id),it=el&&el.closest(".set-item");if(it)it.style.display="none";});
-    sbStatus(meowlyStatusText||(on?"已登录：":"还没登录"),meowlyStatusErr);}
+    sbStatus(meowlyStatusText||(on?"已登录：":"还没登录"),meowlyStatusErr);
+    try{rbCardRender();}catch(e){meowlyLog("回滚卡片",e);}}
   function meowlyUpdateUI(){meowlyAccountUI();moveCardRender();return meowlySessionsRender();}
   // ---- 登录的设备（账号页 #sess-card，要用时才建：旧网站账号页的版面一点不变）----
   function meowlyWhen(iso){
@@ -18715,8 +18716,30 @@ margin-left: -22px;
     if(MOVE_OPEN)return true;
     try{return new URLSearchParams(location.search).get("move")==="1";}catch(e){return false;}}
   function moveCardRender(){
-    if(SYNC_KIND==="legacy"){if(moveLegacyOpen())moveLegacyRender(moveCardEl(true));return Promise.resolve();}
+    if(SYNC_KIND==="legacy"){try{legacyTouchNote();}catch(e){meowlyLog("未上传改动提醒",e);}
+      if(moveLegacyOpen())moveLegacyRender(moveCardEl(true));return Promise.resolve();}
     return moveNewRender();}
+  // 旧网站只读之后：这台设备上还没推到 Supabase 的改动（tt_touch）既不在云端，搬家也不带云同步键，会悄悄丢。
+  // 只在 LEGACY_READONLY 为真、且确有未上传的云同步键时出现一条提醒；平时（LEGACY_READONLY 为假）一点不画
+  function legacyTouchKeys(){
+    var t=null;
+    try{t=load("tt_touch",{});}catch(e){t=null;}
+    if(!t||typeof t!=="object")return [];
+    return Object.keys(t).filter(function(k){return !!CLOUD_KEYS&&CLOUD_KEYS.indexOf(k)>=0;}).sort();}
+  function legacyTouchLabel(k){
+    try{var m=window.MeowlySync;if(m&&typeof m.keyLabel==="function")return String(m.keyLabel(k));}catch(e){}
+    return k;}
+  function legacyTouchNote(){
+    var el=document.getElementById("touch-note");
+    var ks=(SYNC_KIND==="legacy"&&LEGACY_READONLY)?legacyTouchKeys():[];
+    if(!ks.length){if(el){el.hidden=true;el.textContent="";}return;}
+    if(!el){
+      el=document.createElement("div");el.id="touch-note";
+      el.setAttribute("style","padding:8px 12px;margin:0;background:#fff3cd;color:#664d03;font-size:13px;line-height:1.5");
+      var sb=document.getElementById("sync-banner");
+      document.body.insertBefore(el,sb?sb.nextSibling:document.body.firstChild);}
+    el.textContent="这台设备还有 "+ks.length+" 项改动没上传，搬家后请在新网站重新录入："+ks.map(legacyTouchLabel).join("、");
+    el.hidden=false;}
   // 整个横幅就是一颗按钮：点了打开设置 → 账号 → 搬家卡片
   function moveBannerHtml(t){return '<button type="button" data-move-open>'+esc(t)+'</button>';}
   function moveOpenCard(){
@@ -19085,7 +19108,105 @@ margin-left: -22px;
     if(!window.MeowlySync||typeof window.MeowlySync.createMeowlySync!=="function"){
       meowlyStatus("同步模块没加载，先用本机数据",true);sbSettled=true;meowlyBooted=true;return;}
     meowlyApi().me().then(meowlyBoot,function(e){meowlyLog("/api/me",e);meowlyBoot(null);});}
-  if(!SOLO&&SYNC_KIND==="legacy")try{moveCardRender();}catch(e){meowlyLog("搬家卡片",e);}   // 旧网站账号页的「搬家到新网站」卡片（之后卡片自己管自己）；出错也不拦着页面后面的代码
+  // ---- 回滚：新网站导出的「旧格式」文件（GET /api/export/legacy-state）→ 旧网站恢复 ----
+  // 新网站要放弃时，每人把导出文件读回旧网站：这里把键写回本机、再推回 Supabase。
+  // 只认 CLOUD_KEYS（含账本那几个键），值的形状必须对得上，其余一律不写、记进 ignored。
+  var RB_MAX_BYTES=30*1024*1024;
+  var RB_SHAPE={tt_events:"a",tt_todos:"a",tt_goals:"a",tt_cats:"a",tt_memos:"a",tt_pstats:"o",tt_settings:"o",tt_gcaldefault:"b",tt_aimodel:"s",tt_aiprovider:"s",tt_ollamaurl:"s",tt_ollamamodel:"s",
+    tt_words:"a",tt_dictprefs:"o",tt_wbgroups:"o",tt_catmemo:"o",tt_srshist:"o",tt_taxrec:"a",tt_taxrates:"o",tt_anncolors:"a",tt_gcalcount:"b",tt_gcalauto:"o",tt_notes:"a",tt_recipes:"a",tt_orders:"a",
+    tt_shareon:"b",tt_pomolast:"o",tt_body:"a",tt_bodycfg:"o",tt_wbtrash:"o",tt_popcfg:"o",tt_skills:"a",tt_folders:"a",tt_nbfolders:"a",tt_glu:"a",tt_glucfg:"o",tt_recs:"a",tt_people:"a",tt_terms:"a",
+    tt_txns:"a",tt_mnrules:"o",tt_mncfg:"o",tt_railorder:"a",tt_ltcfg:"o",tt_evdel:"o",tt_gdel:"o",tt_gcalarch:"b",tt_donedef:"x",tt_matememo:"o",tt_pomoslots:"a"};
+  function rbShapeOk(k,v){
+    var t=RB_SHAPE[k];
+    if(t==="a")return Array.isArray(v);
+    if(t==="o")return !!v&&typeof v==="object"&&!Array.isArray(v);
+    if(t==="s")return typeof v==="string";
+    if(t==="b")return typeof v==="boolean";
+    return t==="x"&&v!==undefined;}
+  function rbCleanTomb(o,num){                    // 墓碑里只留格式对的条目：删除时刻是数字、gid 的日期是字符串
+    var out={};
+    Object.keys(o).forEach(function(k){var v=o[k];
+      if(num?(typeof v==="number"&&isFinite(v)&&v>0):typeof v==="string")out[k]=v;});
+    return out;}
+  // 把文件内容分成「能写的」和「忽略的」。不是普通对象就抛中文错，什么都不动
+  function rbSplit(obj){
+    if(!obj||typeof obj!=="object"||Array.isArray(obj))throw new Error("文件格式不对：应该是新网站导出的旧格式 JSON（一个对象）");
+    var keep=[],ignored=[];
+    Object.keys(obj).forEach(function(k){
+      if(CLOUD_KEYS&&CLOUD_KEYS.indexOf(k)>=0&&rbShapeOk(k,obj[k]))keep.push(k);else ignored.push(k);});
+    return {keep:keep,ignored:ignored};}
+  function legacyRestoreFromExport(obj){
+    var sp=rbSplit(obj),ignored=sp.ignored.slice(),failed=[],done={},jobs=[];
+    // 先把每个键要写的字符串算好（墓碑先和本机并集；merge 函数只改内存），再按大小从大到小写：
+    // 存储不够的话，大键先暴露出来，小键还没动。用 LS+markLocal 而不用 save()（它会自己排一次推送）
+    sp.keep.forEach(function(k){
+      var v=obj[k];
+      if(k==="tt_evdel"){evTombMerge(rbCleanTomb(v,true));v=evTomb;}
+      else if(k==="tt_gdel"){gdelMerge(rbCleanTomb(v,false));v=gTomb;}
+      else if(k==="tt_aiprovider"&&v!=="gemini"&&v!=="ollama")v="gemini";   // 新网站存的 meowly：旧网站设置下拉框里没有这一项，落成 gemini
+      jobs.push({k:k,s:JSON.stringify(v)});});
+    jobs.sort(function(x,y){return y.s.length-x.s.length;});
+    for(var i=0;i<jobs.length;i++){
+      try{LS.setItem(jobs[i].k,jobs[i].s);markLocal(jobs[i].k);done[jobs[i].k]=1;}
+      catch(e){                                    // 存不下：停在这里，这个键和还没写的都记 failed
+        for(var j=i;j<jobs.length;j++)failed.push(jobs[j].k);
+        try{lsWarn(jobs[i].k);}catch(e2){}
+        break;}}
+    var written=sp.keep.filter(function(k){return done[k];});
+    if(!written.length)return {written:written,ignored:ignored,failed:failed,pushing:false};
+    reloadAllFromStorage();                        // 内存和盘上对齐（半截也一样，免得之后内存里的旧值又写回去）
+    var pushing=false;
+    if(!LEGACY_READONLY&&!failed.length){          // 没写全就不推：半截的状态推上去，云端就是新旧混在一起
+      pushing=!!cloudSignedIn();
+      pushCloud();
+      if(LED)try{Promise.resolve(ledPush()).catch(function(e){meowlyLog("恢复后推账本",e);});}catch(e){meowlyLog("恢复后推账本",e);}}
+    return {written:written,ignored:ignored,failed:failed,pushing:pushing};}
+  // 界面：选文件 → 检查 → 确认 → 写。每一步失败都用中文说明，且什么都不写
+  function rbFileGo(file){
+    if(LEGACY_READONLY){ttAlert("旧网站已只读（数据在新网站），不能在这里恢复。");return Promise.resolve();}
+    if(!cloudSignedIn()){ttAlert("还没登录旧网站的云同步账号：现在恢复只会写在这台设备上、不会上传。请先登录，再选文件。");return Promise.resolve();}
+    if(!file)return Promise.resolve();
+    if(file.size>RB_MAX_BYTES){ttAlert("这个文件太大了（超过 30 MB），不像是新网站导出的数据。没有写入任何东西。");return Promise.resolve();}
+    return Promise.resolve().then(function(){return file.text();}).then(function(t){
+      var obj;
+      try{obj=JSON.parse(t);}catch(e){ttAlert("读不出这个文件：不是有效的 JSON。没有写入任何东西。");return;}
+      var sp;
+      try{sp=rbSplit(obj);}catch(e){ttAlert(e.message+"。没有写入任何东西。");return;}
+      if(!sp.keep.length){ttAlert("文件里没有可恢复的数据（没有认得的键，或内容格式不对）。没有写入任何东西。");return;}
+      return ttConfirm("用新网站导出的数据覆盖这台设备和云端？只在回滚时用。",{danger:true}).then(function(yes){
+        if(!yes)return;
+        var r=legacyRestoreFromExport(obj);
+        var msg;
+        if(r.failed.length)msg="恢复没有完成：存储空间不够，「"+r.failed.join("、")+"」没存下，已写入的 "+r.written.length+" 项也只是一部分。为避免把半截数据传上云端，没有上传。请先腾出空间（清理浏览器存储或删掉不用的大数据），再重新选文件恢复一次";
+        else msg=r.pushing?"已恢复 "+r.written.length+" 项，已开始上传":"已恢复 "+r.written.length+" 项到这台设备，但没有开始上传（没登录或旧网站只读）";
+        if(r.ignored.length)msg+="。忽略了 "+r.ignored.length+" 项：「"+r.ignored.join("、")+"」";
+        ttAlert(msg);});
+    }).catch(function(e){meowlyLog("恢复",e);ttAlert("恢复出错了："+String(e&&e.message||e)+"。可能已写入一部分，请重新选文件再恢复一次。");});}
+  // 卡片（账号页，要用时才建）：legacy 是恢复按钮，meowly 是导出链接
+  function rbCardHtml(kind){
+    var h='<div class="set-row-t" style="margin-bottom:6px">↩️ 回滚用</div>';
+    if(kind==="meowly")return h+'<div class="set-desc" style="margin-bottom:8px">要退回旧网站时，先下载这份数据，再到旧网站「从新网站恢复」。</div>'+
+      '<a href="/api/export/legacy-state" download="meowly-legacy-state.json">导出旧格式（回滚用）</a>';
+    return h+'<div class="set-desc" style="margin-bottom:8px">只在新网站出问题、要退回旧网站时用：选新网站导出的旧格式文件，覆盖这台设备和云端。</div>'+
+      '<button class="btn" id="rb-go" type="button">从新网站恢复（回滚用）</button><input type="file" id="rb-file" accept=".json,application/json" hidden>';}
+  var ROLLBACK_OPEN=false;   // 回滚用：旧网站账号页出现「从新网站恢复」。默认不出现，只有网址带 ?rollback=1（或这里改成 true）才有；新网站的导出链接不看它
+  function rbLegacyOpen(){
+    if(ROLLBACK_OPEN)return true;
+    try{return new URLSearchParams(location.search).get("rollback")==="1";}catch(e){return false;}}
+  function rbCardRender(){
+    if(SYNC_KIND==="legacy"&&!rbLegacyOpen())return;
+    var el=document.getElementById("rb-card");
+    if(!el){
+      var pane=document.querySelector('.set-pane[data-pane="account"]');if(!pane)return;
+      el=document.createElement("div");el.className="set-item";el.id="rb-card";pane.appendChild(el);}
+    if(el.getAttribute("data-kind")===SYNC_KIND)return;
+    el.setAttribute("data-kind",SYNC_KIND);el.innerHTML=rbCardHtml(SYNC_KIND);
+    if(SYNC_KIND!=="legacy")return;
+    var go=document.getElementById("rb-go"),fi=document.getElementById("rb-file");
+    go.onclick=function(){fi.value="";fi.click();};
+    fi.onchange=function(){var f=fi.files&&fi.files[0];fi.value="";rbFileGo(f);};}
+  if(!SOLO&&SYNC_KIND==="legacy")try{moveCardRender();}catch(e){meowlyLog("搬家卡片",e);}
+  if(!SOLO&&SYNC_KIND==="legacy")try{rbCardRender();}catch(e){meowlyLog("回滚卡片",e);}   // 旧网站账号页的「搬家到新网站」卡片（之后卡片自己管自己）；出错也不拦着页面后面的代码
   if(!SOLO&&SYNC_KIND==="meowly")meowlyStart();
   // ==== syncdrv:end ====
 

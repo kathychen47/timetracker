@@ -34,7 +34,10 @@ function mk(over) {
   };
   Object.keys(over || {}).forEach(function (k) { ctx[k] = over[k]; });
   vm.createContext(ctx);
-  vm.runInContext(BLOCK, ctx);
+  // 切换开关（MOVE_OPEN、ROLLBACK_OPEN）每个用例自己显式定，不跟着页面里发布的值走（切换日会改成 true）：没传就是 false
+  var block = BLOCK.replace(/var MOVE_OPEN=(true|false);/, function () { return "var MOVE_OPEN=" + !!(over && over.MOVE_OPEN) + ";"; })
+    .replace(/var ROLLBACK_OPEN=(true|false);/, function () { return "var ROLLBACK_OPEN=" + !!(over && over.ROLLBACK_OPEN) + ";"; });
+  vm.runInContext(block, ctx);
   return ctx;
 }
 
@@ -207,7 +210,11 @@ T("shareUp 开头先看 LEGACY_READONLY", function (ok) { ok(/function shareUp\(
 T("save() 里账本推送也受 LEGACY_READONLY 管", function (ok) { ok(/if\(!LEGACY_READONLY&&LED&&!ledApplying/.test(SRC), "save ledger"); });
 T("save() 末尾调用 syncSaved", function (ok) { ok(/schedulePush\(k\);syncSaved\(k\);return true;\}/.test(SRC), "save tail"); });
 T("只有 legacy 才启动 Supabase", function (ok) { ok(/if\(!SOLO&&SYNC_KIND==="legacy"\)\(function waitSb/.test(SRC), "waitSb"); });
-T("LEGACY_READONLY 默认 false", function (ok) { ok(/LEGACY_READONLY=false;/.test(SRC), "default"); });
+T("三个切换开关（LEGACY_READONLY、MOVE_OPEN、ROLLBACK_OPEN）都是布尔常量：只查形状，不钉值（切换日、回滚时会改值，测试自己显式设）", function (ok) {
+  ok(/,LEGACY_READONLY=(true|false);/.test(SRC), "LEGACY_READONLY");
+  ok(/var MOVE_OPEN=(true|false);/.test(SRC), "MOVE_OPEN");
+  ok(/var ROLLBACK_OPEN=(true|false);/.test(SRC), "ROLLBACK_OPEN");
+});
 T("块外不再直接碰 Supabase 的几处调用点", function (ok) {
   var outside = src.slice(0, a).concat(src.slice(b + 1)).join(NL);
   ok(!/SB\.storage\.from\(/.test(outside), "还有 SB.storage.from");
@@ -2319,11 +2326,38 @@ T("登录后：有没恢复的包、本机没有 tt_moved → 横幅；点它打
 
 T("搬家的调用点（U12）", function (ok) {
   ok(!/id="move-card"/.test(SRC.split("<script")[0]) && !/<div[^>]*\bid="move-card"/.test(SRC), "静态 HTML 里没有搬家卡片（旧网站账号页默认一点不变）");
-  ok(/var MOVE_OPEN=false;/.test(SRC), "MOVE_OPEN 默认 false（切换日 Task 19 改）");
   ok(/function meowlyUpdateUI\(\)\{meowlyAccountUI\(\);moveCardRender\(\);return meowlySessionsRender\(\);\}/.test(SRC), "meowly：打开设置时画");
   ok(/if\(!SOLO&&SYNC_KIND==="legacy"\)try\{moveCardRender\(\);\}catch\(e\)\{meowlyLog\("搬家卡片",e\);\}/.test(SRC), "legacy：启动时画一次（出错不拦着页面）");
   ok(/meowlyPut\("tt_syncacct",\{id:mine\.id\}\);\s*\n\s*moveAfterLogin\(\);\s*\n\s*meowlyStartClient\(/.test(SRC), "登录确认后：接着等搬家码 / 查横幅");
   ok(/#move-card\[hidden\]/.test(SRC), "CSS：hidden 真的藏起来");
+});
+
+T("旧网站只读后：还没上传的改动（tt_touch）出一条提醒；LEGACY_READONLY 为假或没有未上传改动时一点不画", function (ok) {
+  var touch = JSON.stringify({ tt_events: Date.now(), tt_txns: Date.now(), tt_notacloudkey: Date.now() });
+  var a = mkLegacy({ LEGACY_READONLY: false, lsInit: { tt_touch: touch } });
+  a.moveCardRender();
+  ok(byId(a, "touch-note") === null, "LEGACY_READONLY=false：不画（旧网站一点不变）");
+  var b = mkLegacy({ LEGACY_READONLY: true });
+  b.moveCardRender();
+  ok(byId(b, "touch-note") === null, "只读但没有未上传的改动：不画");
+  var c = mkLegacy({ LEGACY_READONLY: true, lsInit: { tt_touch: touch } });
+  c.moveCardRender();
+  var n = byId(c, "touch-note");
+  ok(n && !n.hidden && n.textContent === "这台设备还有 2 项改动没上传，搬家后请在新网站重新录入：tt_events、tt_txns", "只读且有 2 项：按键名（模块没给标签时）：" + (n && n.textContent));
+  var d = mkLegacy({ LEGACY_READONLY: true, lsInit: { tt_touch: touch } });
+  d.window.MeowlySync = { keyLabel: function (k) { return { tt_events: "日历", tt_txns: "记账" }[k] || k; } };
+  d.moveCardRender();
+  ok(byId(d, "touch-note").textContent === "这台设备还有 2 项改动没上传，搬家后请在新网站重新录入：日历、记账", "用同步模块的中文标签");
+  d.LS.setItem("tt_touch", "{}");
+  d.legacyTouchNote();
+  ok(byId(d, "touch-note").hidden === true, "没有了就收起");
+  var f = mkLegacy({ LEGACY_READONLY: true });
+  f.LS.setItem("tt_touch", JSON.stringify({ tt_events: Date.now() }));
+  f.legacyReadonlyNote();
+  ok(byId(f, "touch-note") && byId(f, "touch-note").textContent.indexOf("1 项") >= 0, "只读页上又改了东西：pushCloud 走到 legacyReadonlyNote 时提醒跟着出来");
+  var e = mkMove({ lsInit: { tt_touch: touch }, LEGACY_READONLY: true });
+  e.legacyTouchNote();
+  ok(byId(e, "touch-note") === null, "新网站（meowly 驱动）不画");
 });
 
 T("旧网站的搬家卡片：切换日前只有 ?move=1 才出现，MOVE_OPEN=true 时一直在（控制者裁定）", function (ok) {
@@ -2584,6 +2618,214 @@ T("等旧网站传过来时：标签页在后台（document.hidden）不查包�
   }).then(function () {
     ok(c.api.move.calls.bundles === 3 && c.movePollT === null, "不用再等了：回到前台也不查");
     c.moveStopPoll();
+  });
+});
+
+// ---- 回滚：旧网站从新网站导出的旧格式文件恢复 ----
+var RB_CLOUD_KEYS = JSON.parse(SRC.match(/var CLOUD_KEYS=(\[[^\]]*\])/)[1]);
+var RB_LEDGER = { tt_txns: 1, tt_taxrec: 1, tt_taxrates: 1, tt_mnrules: 1 };
+// 桩：记录每次调用的先后；evTombMerge/gdelMerge 只改内存（和真函数一样），写盘要靠恢复函数自己
+function mkRb(over) {
+  var log = [], store = {};
+  var ctx = mk(Object.assign({
+    CLOUD_KEYS: RB_CLOUD_KEYS, LEDGER_KEYS: RB_LEDGER, LEGACY_READONLY: false, SB: {}, sbUser: { id: "u" },
+    evTomb: { old1: 100 }, gTomb: { g1: "2026-01-01" },
+    LS: { setItem: function (k, v) { log.push(["set", k]); store[k] = v; }, getItem: function (k) { return store[k] === undefined ? null : store[k]; } },
+    markLocal: function (k) { log.push(["mark", k]); },
+    lsWarn: function (k) { log.push(["lsWarn", k]); },
+    reloadAllFromStorage: function () { log.push(["reload"]); },
+    pushCloud: function () { log.push(["push"]); },
+    ledPush: function () { log.push(["ledPush"]); return Promise.resolve(0); }
+  }, over || {}));
+  ctx.evTombMerge = function (o) { Object.keys(o).forEach(function (k) { if (!ctx.evTomb[k] || ctx.evTomb[k] < o[k]) ctx.evTomb[k] = o[k]; }); };
+  ctx.gdelMerge = function (o) { Object.keys(o).forEach(function (k) { if (!ctx.gTomb[k]) ctx.gTomb[k] = o[k]; }); };
+  ctx.log = log; ctx.store = store;
+  return ctx;
+}
+function rbCalls(c, name) { return c.log.filter(function (x) { return x[0] === name; }).length; }
+
+T("恢复写入所有云同步键（含账本键），忽略未知键", function (ok) {
+  var c = mkRb();
+  var r = c.legacyRestoreFromExport({ tt_events: [{ id: "e1" }], tt_txns: [{ id: "t1" }], tt_x: 1 });
+  ok(JSON.stringify(r.written) === JSON.stringify(["tt_events", "tt_txns"]), "written " + JSON.stringify(r.written));
+  ok(JSON.stringify(r.ignored) === JSON.stringify(["tt_x"]), "ignored " + JSON.stringify(r.ignored));
+  ok(c.store.tt_events === '[{"id":"e1"}]' && c.store.tt_txns === '[{"id":"t1"}]', "原样写入");
+  ok(c.store.tt_x === undefined, "未知键没写");
+  ok(c.log.filter(function (x) { return x[0] === "mark"; }).map(function (x) { return x[1]; }).join() === "tt_events,tt_txns", "每个写入的键都 markLocal");
+  ok(rbCalls(c, "reload") === 1, "reloadAllFromStorage 一次");
+  var ci = mkRb({ LED: { id: "L" } });                    // 账本开着也一样写（不管 LED 开没开）
+  ok(ci.legacyRestoreFromExport({ tt_txns: [] }).written.join() === "tt_txns", "LED 开着：账本键照写");
+  ok(c.legacyRestoreFromExport({}).written.length === 0, "空对象：什么都没写");
+});
+
+T("每个云同步键都有形状规则；形状不对的值不写、记进 ignored", function (ok) {
+  var c = mkRb();
+  var all = {};
+  RB_CLOUD_KEYS.forEach(function (k) { all[k] = "垃圾"; });  // 字符串：只有字符串型的键能收
+  var r = c.legacyRestoreFromExport(all);
+  ok(r.written.every(function (k) { return ["tt_aimodel", "tt_aiprovider", "tt_ollamaurl", "tt_ollamamodel", "tt_donedef"].indexOf(k) >= 0; }), "只有字符串型/不限型的键收字符串：" + r.written.join());
+  ok(r.written.length + r.ignored.length === RB_CLOUD_KEYS.length, "每个键要么写要么忽略（都有规则）");
+  var c2 = mkRb();
+  var r2 = c2.legacyRestoreFromExport({ tt_events: { a: 1 }, tt_settings: [1], tt_shareon: "yes", tt_gcalarch: 1, tt_cats: null, tt_todos: [] });
+  ok(r2.written.join() === "tt_todos", "只有形状对的写：" + r2.written.join());
+  ok(r2.ignored.join() === "tt_events,tt_settings,tt_shareon,tt_gcalarch,tt_cats", "其余记进 ignored：" + r2.ignored.join());
+  ok(c2.store.tt_events === undefined && c2.store.tt_cats === undefined, "垃圾没进 localStorage");
+  var r3 = mkRb().legacyRestoreFromExport({ tt_events: [], tt_settings: {}, tt_shareon: true, tt_aimodel: "m", tt_pstats: {} });
+  ok(r3.ignored.length === 0 && r3.written.length === 5, "各形状的好值都收");
+});
+
+T("墓碑与本机取并集", function (ok) {
+  var c = mkRb();
+  var r = c.legacyRestoreFromExport({ tt_evdel: { old1: 50, new1: 200 }, tt_gdel: { g1: "2030-01-01", g2: "2026-02-02" } });
+  ok(r.written.join() === "tt_evdel,tt_gdel", "写了两张墓碑：" + r.written.join());
+  ok(JSON.stringify(JSON.parse(c.store.tt_evdel)) === JSON.stringify({ old1: 100, new1: 200 }), "evdel 并集（删得晚的为准）：" + c.store.tt_evdel);
+  ok(JSON.stringify(JSON.parse(c.store.tt_gdel)) === JSON.stringify({ g1: "2026-01-01", g2: "2026-02-02" }), "gdel 并集（已有的日期保留）：" + c.store.tt_gdel);
+  ok(c.log.indexOf(c.log.filter(function (x) { return x[0] === "set" && x[1] === "tt_evdel"; })[0]) < c.log.map(function (x) { return x[0]; }).indexOf("reload"), "先写墓碑再 reload");
+  var c2 = mkRb();                                          // 墓碑里的坏值不进盘
+  c2.legacyRestoreFromExport({ tt_evdel: { a: "x", b: { z: 1 }, c: 5 }, tt_gdel: { g: { z: 1 }, h: "2026-03-03" } });
+  ok(JSON.stringify(JSON.parse(c2.store.tt_evdel)) === JSON.stringify({ old1: 100, c: 5 }), "evdel 只收数字：" + c2.store.tt_evdel);
+  ok(JSON.stringify(JSON.parse(c2.store.tt_gdel)) === JSON.stringify({ g1: "2026-01-01", h: "2026-03-03" }), "gdel 只收字符串：" + c2.store.tt_gdel);
+});
+
+T("写完后 pushCloud；有账本时再 ledPush", function (ok) {
+  var c = mkRb();
+  var r = c.legacyRestoreFromExport({ tt_events: [] });
+  var seq = c.log.map(function (x) { return x[0]; }).join();
+  ok(seq === "set,mark,reload,push", "顺序：写、标记、重载、推：" + seq);
+  ok(r.pushing === true, "登录着：pushing 为真");
+  var cl = mkRb({ LED: { id: "L" } });
+  cl.legacyRestoreFromExport({ tt_events: [] });
+  ok(cl.log.map(function (x) { return x[0]; }).join() === "set,mark,reload,push,ledPush", "有账本：最后 ledPush");
+  var cn = mkRb({ sbUser: null });                          // 没登录：函数照做，但不假装在上传
+  ok(cn.legacyRestoreFromExport({ tt_events: [] }).pushing === false, "没登录：pushing 为假");
+  var cz = mkRb();                                           // 一个有效键都没有：不重载、不推
+  cz.legacyRestoreFromExport({ tt_x: 1 });
+  ok(cz.log.length === 0, "没有可写的键：什么都不动：" + JSON.stringify(cz.log));
+});
+
+T("只读时不推", function (ok) {
+  var c = mkRb({ LEGACY_READONLY: true, LED: { id: "L" } });
+  var r = c.legacyRestoreFromExport({ tt_events: [] });
+  ok(rbCalls(c, "push") === 0 && rbCalls(c, "ledPush") === 0, "pushCloud / ledPush 都没调用");
+  ok(rbCalls(c, "reload") === 1 && r.written.join() === "tt_events", "本机照常恢复");
+  ok(r.pushing === false, "pushing 为假");
+});
+
+T("不是对象时报错且什么都不写", function (ok) {
+  [null, undefined, 5, "x", true, [], [{ tt_events: [] }]].forEach(function (bad) {
+    var c = mkRb(), threw = "";
+    try { c.legacyRestoreFromExport(bad); } catch (e) { threw = String(e.message); }
+    ok(/文件|对象|JSON/.test(threw), "抛中文错：" + JSON.stringify(bad) + " → " + threw);
+    ok(c.log.length === 0, "什么都没写：" + JSON.stringify(bad));
+  });
+});
+
+T("存储写满：先写大的；一个键存不下就停，不推云端、报 lsWarn、结果标未完成", function (ok) {
+  var c = mkRb({ LED: { id: "L" } });
+  var orig = c.LS.setItem, order = [];
+  c.LS.setItem = function (k, v) { order.push(k); if (k === "tt_todos") throw new Error("quota"); orig(k, v); };
+  var big = []; for (var i = 0; i < 50; i++) big.push({ id: "e" + i, title: "x" });
+  var r = c.legacyRestoreFromExport({ tt_goals: [], tt_todos: [{ id: "t", title: "yy" }], tt_events: big, tt_x: 1 });
+  ok(order[0] === "tt_events" && order[1] === "tt_todos", "大的先写：" + order.join());
+  ok(r.failed.join() === "tt_todos,tt_goals", "存不下的和因此没写的都记 failed：" + r.failed.join());
+  ok(r.written.join() === "tt_events" && r.ignored.join() === "tt_x", "written/ignored 不混进存储失败：" + r.written + " | " + r.ignored);
+  ok(rbCalls(c, "push") === 0 && rbCalls(c, "ledPush") === 0 && r.pushing === false, "不推 Supabase、不推账本");
+  ok(c.log.some(function (x) { return x[0] === "lsWarn" && x[1] === "tt_todos"; }), "lsWarn 报了存不下的键");
+  ok(rbCalls(c, "reload") === 1, "内存跟盘上对齐一次");
+  ok(c.store.tt_goals === undefined, "停下之后的键不再写");
+  var c2 = mkRb();
+  var r2 = c2.legacyRestoreFromExport({ tt_goals: [] });
+  ok(r2.failed.length === 0, "没出错时 failed 为空");
+});
+
+T("tt_aiprovider 为 meowly 时旧网站不坏：恢复时落成 gemini，设置下拉框不出垃圾", function (ok) {
+  [["meowly", "gemini"], ["", "gemini"], ["zzz", "gemini"], ["gemini", "gemini"], ["ollama", "ollama"]].forEach(function (p) {
+    var c = mkRb();
+    var r = c.legacyRestoreFromExport({ tt_aiprovider: p[0], tt_aimodel: "gemini-x" });
+    ok(r.written.join() === "tt_aiprovider,tt_aimodel" && c.store.tt_aiprovider === JSON.stringify(p[1]), "[" + p[0] + "] 存成 " + p[1] + "：" + c.store.tt_aiprovider);
+  });
+  // 设置页：打开时 select.value = aiProvider，保存时 aiProvider = select.value；落盘的值必须是下拉框里真有的选项
+  var opts = (SRC.match(/<select id="set-provider">([\s\S]*?)<\/select>/) || [])[1] || "";
+  ok(/value="gemini"/.test(opts) && /value="ollama"/.test(opts) && !/value="meowly"/.test(opts), "旧网站下拉框只有 gemini / ollama");
+  ok(/setProviderSel\.value=\(isMeowlyDriver\(\)\?aiProv\(\):aiProvider\)/.test(SRC), "旧网站打开设置时直接用存着的 aiProvider（所以存的值必须是下拉框里有的）");
+  var m = SRC.match(/function aiProv\(\)\{[\s\S]*?\}\s*\/\/[^\n]*\n/);
+  ok(!!m, "找得到 aiProv");
+  var v = { aiProvider: "meowly", SYNC_KIND: "legacy", isMeowlyDriver: function () { return v.SYNC_KIND === "meowly"; } };
+  vm.createContext(v); vm.runInContext(m[0] + "\nthis.out=aiProv();", v);
+  ok(v.out === "gemini", "即使盘上还有 meowly：legacy 的 aiProv 当 gemini：" + v.out);
+});
+
+T("meowly 云同步页有导出链接，legacy 页有恢复按钮", function (ok) {
+  var c = mk();
+  var h = c.rbCardHtml("meowly");
+  ok(h.indexOf('<a href="/api/export/legacy-state" download="meowly-legacy-state.json">导出旧格式（回滚用）</a>') >= 0, "meowly 链接原文");
+  ok(h.indexOf("rb-go") < 0 && h.indexOf("<input") < 0, "meowly 没有恢复按钮");
+  var l = c.rbCardHtml("legacy");
+  ok(l.indexOf("从新网站恢复（回滚用）") >= 0 && l.indexOf('type="file"') >= 0 && l.indexOf("/api/export") < 0, "legacy 只有恢复按钮和文件选择");
+  ok(/function meowlyAccountUI\(\)\{[\s\S]*?try\{rbCardRender\(\);\}catch\(e\)\{meowlyLog\("回滚卡片",e\);\}\}\s*\n\s*function meowlyUpdateUI/.test(SRC), "meowly 账号页刷新时画这张卡");
+  ok(/SYNC_KIND==="legacy"\)try\{rbCardRender\(\)/.test(SRC), "legacy 启动时调用 rbCardRender（里面按闸门决定画不画）");
+  ok(!/id="rb-card"/.test(SRC.split("<script")[0]), "静态 HTML 里没有回滚卡片");
+});
+
+T("回滚卡片的闸门：legacy 只有 ?rollback=1 或 ROLLBACK_OPEN 才出现；meowly 一直有导出链接", function (ok) {
+  var c = mkLegacy(null, false);
+  c.rbCardRender();
+  ok(byId(c, "rb-card") === null && c.doc.querySelectorAll(".set-pane .set-item").length === 1, "默认：不建卡片，账号页一点不变");
+  c.location.search = "?a=1&rollback=0";
+  c.rbCardRender();
+  ok(byId(c, "rb-card") === null, "?rollback=0 不算");
+  c.location.search = "?rollback=1";
+  c.rbCardRender();
+  ok(byId(c, "rb-card") && byId(c, "rb-go") && byId(c, "rb-file"), "?rollback=1：出现恢复按钮");
+  var d = mkLegacy(null, false);
+  d.ROLLBACK_OPEN = true; d.rbCardRender();
+  ok(byId(d, "rb-go"), "ROLLBACK_OPEN=true：不带参数也出现");
+  var m = mkMove({ SYNC_KIND: "meowly" });
+  m.rbCardRender();
+  ok(byId(m, "rb-card") && byId(m, "rb-card").querySelector('a[href="/api/export/legacy-state"]') && !byId(m, "rb-go"), "meowly：只有导出链接，不看闸门");
+});
+
+T("恢复界面：未登录/只读/超大/坏 JSON 都不写；确认后才写；结果如实", function (ok) {
+  var alerts = [], confirms = [], c;
+  function ui(over, text, size) {
+    alerts = []; confirms = [];
+    c = mkRb(Object.assign({
+      ttAlert: function (m) { alerts.push(m); return Promise.resolve(); },
+      ttConfirm: function (m, o) { confirms.push([m, o]); return Promise.resolve(true); }
+    }, over || {}));
+    var f = { size: size === undefined ? (text || "").length : size, text: function () { return Promise.resolve(text); } };
+    return c.rbFileGo(f);
+  }
+  var good = JSON.stringify({ tt_events: [{ id: "e" }], tt_x: 1 });
+  return ui({}, good).then(function () {
+    ok(confirms.length === 1 && confirms[0][0] === "用新网站导出的数据覆盖这台设备和云端？只在回滚时用。" && confirms[0][1].danger === true, "确认框原文 + danger");
+    ok(c.store.tt_events && alerts.length === 1 && alerts[0].indexOf("已恢复 1 项，已开始上传") >= 0, "结果：" + alerts[0]);
+    ok(alerts[0].indexOf("tt_x") >= 0, "忽略的键也告诉她：" + alerts[0]);
+    return ui({ sbUser: null }, good);
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && confirms.length === 0 && /登录/.test(alerts[0]) && alerts[0].indexOf("已开始上传") < 0, "没登录：不写、不假装上传：" + alerts[0]);
+    return ui({ LEGACY_READONLY: true }, good);
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && /只读/.test(alerts[0]), "只读：不写：" + alerts[0]);
+    return ui({}, good, 31 * 1024 * 1024);
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && /太大/.test(alerts[0]) && c.log.length === 0, "超大：不写：" + alerts[0]);
+    return ui({}, "{不是json");
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && /JSON|读不出/.test(alerts[0]), "坏 JSON：不写：" + alerts[0]);
+    return ui({}, "[1,2]");
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && /不是|对象|格式/.test(alerts[0]), "数组：不写：" + alerts[0]);
+    return ui({}, JSON.stringify({ tt_x: 1, tt_events: "坏" }));
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && confirms.length === 0 && /没有可恢复/.test(alerts[0]), "一个有效键都没有：不问不写：" + alerts[0]);
+    var failing = { LS: { setItem: function () { throw new Error("quota"); }, getItem: function () { return null; } } };
+    return ui(failing, good).then(function () {
+      ok(rbCalls(c, "push") === 0 && /没有完成/.test(alerts[0]) && /重新/.test(alerts[0]) && alerts[0].indexOf("已开始上传") < 0 && alerts[0].indexOf("tt_events") >= 0, "写满：说没完成、没上传、要腾空间重来：" + alerts[0]);
+      return ui({ ttConfirm: function () { return Promise.resolve(false); } }, good);
+    });
+  }).then(function () {
+    ok(Object.keys(c.store).length === 0 && c.log.length === 0, "不确认：不写");
   });
 });
 

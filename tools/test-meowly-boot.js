@@ -115,6 +115,16 @@ var tests = [
     });
   }),
 
+  T("新站账号页有「导出旧格式（回滚用）」链接，没有恢复按钮（Task 15）", function (ok) {
+    return boot({ me: ok200(ME), waitMs: 600 }).then(function (env) {
+      var a = env.$('#rb-card a[href="/api/export/legacy-state"]');
+      ok(a && a.getAttribute("download") === "meowly-legacy-state.json" && a.textContent === "导出旧格式（回滚用）", "导出链接");
+      ok(env.$("#rb-go") === null && env.$("#rb-file") === null, "没有恢复按钮");
+      ok(env.realErrs().length === 0, "没报错：" + env.realErrs().join(" | "));
+      env.close();
+    });
+  }),
+
   T("新站不加载 Supabase", function (ok) {
     return boot({ me: AUTH, waitMs: 600 }).then(function (env) {
       ok(env.sb.created === 0, "window.supabase.createClient 从未被调，实际 " + env.sb.created);
@@ -631,7 +641,7 @@ if (FAKE_IDB) realTests.push(T("真同步模块 + 搬家卡片：旧网站上传
 // 控制者裁定（Task 13 修正）：旧网站的搬家卡片在切换日（MOVE_OPEN=true）之前只在网址带 ?move=1 时出现
 tests.push(T("旧网址整页：默认没有搬家卡片（账号页一点不变）；?move=1 才有", function (ok) {
   return boot({ url: LEGACY }).then(function (env) {
-    ok(env.$("#move-card") === null && env.$('.set-pane[data-pane="account"]').children.length === 2, "默认：没有卡片");
+    ok(env.$("#move-card") === null && env.$('.set-pane[data-pane="account"]').children.length === 2 && env.$("#rb-card") === null, "默认：没有搬家卡片、没有回滚卡片（账号页一点不变）");
     ok(env.realErrs().length === 0, "没报错：" + env.realErrs().join(" | "));
     env.close();
     return boot({ url: LEGACY + "?move=1" });
@@ -639,6 +649,27 @@ tests.push(T("旧网址整页：默认没有搬家卡片（账号页一点不变
     var card = env.$("#move-card");
     ok(card && !card.hidden && env.$("#move-go") && env.$("#move-code"), "?move=1：卡片在，#move-code、#move-go");
     ok(card && card.parentNode === env.$('.set-pane[data-pane="account"]'), "在账号页里");
+    ok(env.realErrs().length === 0, "没报错：" + env.realErrs().join(" | "));
+    env.close();
+  });
+}));
+
+// 切换日：LEGACY_READONLY 和 MOVE_OPEN 一起改成 true 之后，旧网址整页不带参数就有卡片和只读横幅（开关由用例显式设，不看页面里发布的值）
+tests.push(T("旧网址整页：LEGACY_READONLY 和 MOVE_OPEN 都开：不带参数就有搬家卡片和只读横幅", function (ok) {
+  return boot({ url: LEGACY, flags: { LEGACY_READONLY: true, MOVE_OPEN: true } }).then(function (env) {
+    ok(env.$("#move-card") && env.$("#move-go"), "MOVE_OPEN：不带 ?move=1 也有卡片");
+    var b = env.$("#sync-banner");
+    ok(b && !b.hidden && b.textContent.indexOf("已搬到新网站") >= 0, "只读横幅在：" + (b && b.textContent));
+    ok(env.realErrs().length === 0, "没报错：" + env.realErrs().join(" | "));
+    env.close();
+  });
+}));
+
+// Task 15（控制者裁定）：旧网站的回滚恢复卡片只在网址带 ?rollback=1 时出现
+tests.push(T("旧网址整页：?rollback=1 才有「从新网站恢复」按钮", function (ok) {
+  return boot({ url: LEGACY + "?rollback=1" }).then(function (env) {
+    var go = env.$("#rb-card #rb-go");
+    ok(go && go.textContent === "从新网站恢复（回滚用）" && env.$("#rb-file") && env.$('#rb-card a[href="/api/export/legacy-state"]') === null, "?rollback=1：恢复按钮和文件选择在，没有导出链接");
     ok(env.realErrs().length === 0, "没报错：" + env.realErrs().join(" | "));
     env.close();
   });

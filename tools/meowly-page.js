@@ -134,9 +134,15 @@ function boot(o) {
   var vc = new VirtualConsole();
   vc.on("jsdomError", function (e) { errs.push(String(e.message || "").split("\n")[0].slice(0, 200)); });
   // 真同步模块：像浏览器那样在 <head> 里同步加载（把那行 <script src> 换成内联的构建产物）
-  var page = o.real ? html.replace('<script src="js/meowly-sync.js"></script>', function () {
+  // 三个切换开关每次起页自己显式定（默认全 false），不跟着页面里发布的值走：切换日 LEGACY_READONLY、MOVE_OPEN 会改成 true
+  var flags = Object.assign({ LEGACY_READONLY: false, MOVE_OPEN: false, ROLLBACK_OPEN: false }, o.flags || {});
+  var base = html
+    .replace(/,LEGACY_READONLY=(true|false);/, function () { return ",LEGACY_READONLY=" + !!flags.LEGACY_READONLY + ";"; })
+    .replace(/var MOVE_OPEN=(true|false);/, function () { return "var MOVE_OPEN=" + !!flags.MOVE_OPEN + ";"; })
+    .replace(/var ROLLBACK_OPEN=(true|false);/, function () { return "var ROLLBACK_OPEN=" + !!flags.ROLLBACK_OPEN + ";"; });
+  var page = o.real ? base.replace('<script src="js/meowly-sync.js"></script>', function () {
     return "<script>" + fs.readFileSync(BUNDLE, "utf8") + "</scr" + "ipt>";
-  }) : html;
+  }) : base;
   var dom = new JSDOM(page, {
     runScripts: "dangerously", pretendToBeVisual: true, url: o.url || STAGING, virtualConsole: vc,
     beforeParse: function (w) {
