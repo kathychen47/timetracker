@@ -904,6 +904,18 @@
   #ls-full button{margin-top:8px;padding:5px 14px;border:0;border-radius:8px;
     background:rgba(255,255,255,.22);color:#fff;font-size:12.5px;cursor:pointer}
   #ls-full button:hover{background:rgba(255,255,255,.34)}
+  /* 新网址的同步横幅（离线、登录过期）和账号页「登录的设备」。旧网站上两者一直 hidden。 */
+  #sync-banner{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9990;max-width:calc(100vw - 24px);
+    padding:6px 14px;border-radius:999px;background:#4b5563;color:#fff;font-size:12.5px;line-height:1.6;
+    box-shadow:0 3px 12px rgba(0,0,0,.18)}
+  #sync-banner[data-kind=auth]{background:#d9534f}
+  #sync-banner button{margin-left:6px;padding:2px 10px;border:0;border-radius:999px;
+    background:rgba(255,255,255,.24);color:#fff;font-size:12px;cursor:pointer}
+  #sync-banner[hidden],#sess-card[hidden],#move-card[hidden]{display:none}
+  #move-skip>div{margin-top:4px}   /* 搬家卡片：没搬的一行一句 */
+  .sess-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+  .sess-row .sess-me{margin-left:8px;padding:1px 7px;border-radius:999px;background:var(--primary-soft);color:var(--primary);font-size:11.5px}
+  .led-h.msp-h{display:block}.msp-t{margin:12px 0 6px}   /* 新网址：共享空间的历史一行一句、名单标题（旧网站没有这两个类） */
   .mn-cat .dlt{flex:0 0 112px;text-align:right;font-size:11px}
   .mn-cat .dlt .up{color:#d9534f}.mn-cat .dlt .dn{color:#4fae7d}
   /* 「2/9 已申报」这种小标。挂在来源名后面，不另占一列 ——
@@ -5911,6 +5923,7 @@ margin-left: -22px;
     return v;}
   var evStamp=0;                          // tt_events 每落一次盘就 +1，日历那边的索引拿它判失效
   function save(k,v){
+    if(syncSaveBlocked())return false;               // 新网址换账号中途停下 / 别的标签页在换账号：这页只读（legacy 永远不拦）
     if(SOLO&&SOLO_SKIP[k])return true;
     if(k==="tt_events"){evStamp++;try{mergeEventsFromDisk(v);}catch(e){}}
     try{LS.setItem(k,JSON.stringify(v));}
@@ -9611,7 +9624,7 @@ margin-left: -22px;
   // 登录过云同步的设备一定不是第一次用，示例数据对它只有干扰
   function hasCloudSession(){try{for(var i=0;i<LS.length;i++){
     if(/^sb-.*-auth-token/.test(LS.key(i)||""))return true;}}catch(e){}return false;}   // 新版 supabase 会切成 …-auth-token.0，别锚死结尾
-  var SEEDED=hasCloudSession();                            // true = 这台别铺示例
+  var SEEDED=hasCloudSession()||SYNC_KIND==="meowly";      // true = 这台别铺示例（新网址从不铺：示例会被同步进真数据）
   function evDropDemo(){                                   // 只对登录过的设备动手
     if(!Array.isArray(events))return 0;
     if(!SEEDED&&!hasCloudSession())return 0;   // 全新设备是「先铺示例、后登录」，所以要当场再问一次
@@ -11790,7 +11803,7 @@ margin-left: -22px;
   // 文字（原文 / 译文 / 我的听写 / 判分结果）全挂在 lines 上，跟着 tt_recs 上云；
   // 音频要么在本机 IndexedDB，要么在 Supabase 私有桶 —— 音频删了，文字照样在。
   var ltCfg=load("tt_ltcfg",null)||{};
-  (function(){
+  function ltCfgFix(){                                     // 缺的项补默认值（启动时；新驱动从别处同步下来时也再补一遍）
     if(["one","all","split"].indexOf(ltCfg.view)<0)ltCfg.view="one";   // 单句 / 整篇 / 左右对照
     if(!(+ltCfg.speed>0))ltCfg.speed=1;
     if(!(+ltCfg.loop>0))ltCfg.loop=3;
@@ -11801,7 +11814,8 @@ margin-left: -22px;
     if(typeof ltCfg.showTr!=="boolean")ltCfg.showTr=false;
     if(!ltCfg.store)ltCfg.store="local";                 // 新素材的音频存哪
     if(!(+ltCfg.pad>=0))ltCfg.pad=0.25;                  // 句子前后各留一点，不然第一个音节会被吃掉
-  })();
+  }
+  ltCfgFix();
   function ltSaveCfg(){save("tt_ltcfg",ltCfg);}
   var ltCur=null,ltIdx=0,ltURL=null,ltRevoke=false;
   var ltLoopLeft=0,ltGapT=null,ltStopAt=0,ltPlaying=false,ltGapEnd=0,ltTick=null;
@@ -12083,7 +12097,7 @@ margin-left: -22px;
   function ltCloudPath(id){return (cloudUserId()||"anon")+"/"+id;}
   function ltBucketMsg(err){
     var m=String((err&&err.message)||err||"");
-    if(/not *found|bucket|does not exist/i.test(m))
+    if(SYNC_KIND==="legacy"&&/not *found|bucket|does not exist/i.test(m))
       return "Supabase 里还没有叫「"+LT_BUCKET+"」的存储桶。去 Supabase → Storage → New bucket 建一个："+
         "名字填 "+LT_BUCKET+"，Public 关掉（要私有），建好再传一次。原始报错："+m;
     return m;}
@@ -12481,11 +12495,15 @@ margin-left: -22px;
       if(!ltCur.cloud){ltNote("本来就在本机。");return;}
       ltProg("从云端收回…",null);
       try{
-        var u=await ltCloudURL(ltCur.cloud);
-        if(!u)throw new Error("拿不到下载地址");
-        var blob=await (await fetch(u)).blob();
+        var blob;
+        if(SYNC_KIND==="meowly")blob=await meowlyAudioDownload(ltCur.cloud);   // 取不回或不像音频就抛错：什么都不存、云端那份不删
+        else{
+          var u=await ltCloudURL(ltCur.cloud);
+          if(!u)throw new Error("拿不到下载地址");
+          blob=await (await fetch(u)).blob();}
         await recPut(id,blob);
-        await ltDropCloud(ltCur.cloud);
+        if(SYNC_KIND==="meowly")await meowlyAudioDrop(ltCur.cloud);            // 删不掉就抛错：记录还指着云端（本机这份当缓存）
+        else await ltDropCloud(ltCur.cloud);
         ltCur.cloud=null;ltCur.noAudio=false;saveRecs();
         ltProg(null);ltNote("收回本机了，云端那份已经删掉。");}
       catch(e){ltProg(null);await ttAlert("收回失败："+String((e&&e.message)||e));}}
@@ -12528,11 +12546,11 @@ margin-left: -22px;
     if(blob){ltURL=URL.createObjectURL(blob);ltRevoke=true;}
     else if(r.cloud){ltProg("取云端音频…",null);ltURL=await ltCloudURL(r.cloud);ltProg(null);}
     if(ltURL){au.src=ltURL;miss.hidden=true;try{au.load();}catch(e){}
-      if(!blob&&r.cloud)ltCacheCloud(r.id,r.cloud);}   // 先能听，再后台存一份
+      if(!blob&&r.cloud){ltCacheCloud(r.id,r.cloud);if(SYNC_KIND==="meowly")meowlyAudioWatch(au,ltURL);}}   // 先能听，再后台存一份
     else{
       au.removeAttribute("src");miss.hidden=false;
       miss.textContent=r.cloud
-        ?"云端音频取不回来（可能没登录，或者桶里已经没有了）。文字都在，可以只看不听。"
+        ?(SYNC_KIND==="meowly"?MEOWLY_AUDIO_MISS:"云端音频取不回来（可能没登录，或者桶里已经没有了）。文字都在，可以只看不听。")
         :"这台设备上没有它的音频。文字都在 —— 回到存音频的那台机器，或者在设置里把存储改成「云端」再重新导入。";}
     // 盲听的前提是不用先看文本。断句错了你听的时候根本无从判断，
     // 所以开的时候就自己接好，不能等你发现了再去点按钮。
@@ -13195,9 +13213,8 @@ margin-left: -22px;
     if(s<0||e<=s)throw new Error("AI 没有按格式回答");
     return JSON.parse(t.slice(s,e+1));}
   function aiReady(){
-    if(aiProvider!=="ollama"&&!apiKey){ttAlert("先去 ⚙️ 设置里填 Gemini API Key（或把「AI 服务」切成本地 Ollama）");return false;}
+    if(aiNeedsKey()){ttAlert("先去 ⚙️ 设置里填 Gemini API Key（或把「AI 服务」切成本地 Ollama）");return false;}
     return true;}
-  function aiAsk(prompt){return (aiProvider==="ollama")?ollamaText(prompt):geminiText(prompt);}
   // 模型爱换字段名（t / title / step / name / task…），这里全认
   function pick(o,keys){
     for(var i=0;i<keys.length;i++){
@@ -13234,7 +13251,7 @@ margin-left: -22px;
       steps:steps};}
   document.getElementById("sk-ai").addEventListener("click",async function(){
     var btn=this;
-    if(aiProvider!=="ollama"&&!apiKey){ttAlert("先去 ⚙️ 设置里填 Gemini API Key（或把「AI 服务」切成本地 Ollama）");return;}
+    if(aiNeedsKey()){ttAlert("先去 ⚙️ 设置里填 Gemini API Key（或把「AI 服务」切成本地 Ollama）");return;}
     var want=await ttPromptLong("想学什么？或者直接把你已经写好的计划整段粘进来。\n两种都行：给个主题我来拆，给了计划我就照着整理，步骤和时间原样保留。","");
     if(want===null)return;want=want.trim();if(!want)return;
     // 粘进来的本身就是 JSON 的话，直接导入 —— 不经过模型就没有"它今天怎么发挥"这回事
@@ -13261,7 +13278,7 @@ margin-left: -22px;
       ' 格式：{"name":"技能名","note":"备注，没有就留空","steps":[{"t":"步骤名","est":90}]}';
     var txt="";
     try{
-      txt=await ((aiProvider==="ollama")?ollamaText(prompt):geminiText(prompt));
+      txt=await aiAsk(prompt);
       var plan=parseSkillPlan(txt);
       skills.push({id:uid(),name:plan.name||want.slice(0,40),note:plan.note||"",plan:want,steps:plan.steps,created:Date.now()});
       saveSkills();renderSkills();
@@ -17052,7 +17069,7 @@ margin-left: -22px;
       }).catch(function(){setModelNote("网络错误（预览页会被拦，请在你的网站上用）",true);});
   });
   var setProviderSel=document.getElementById("set-provider"),ollamaUrlI=document.getElementById("set-ollama-url"),ollamaModelI=document.getElementById("set-ollama-model");
-  function syncProviderFields(){var pv=setProviderSel.value;document.getElementById("gemini-fields").style.display=(pv==="ollama"?"none":"");document.getElementById("ollama-fields").style.display=(pv==="ollama"?"":"none");}
+  function syncProviderFields(){var pv=setProviderSel.value;document.getElementById("gemini-fields").style.display=(pv==="ollama"||isMeowlyDriver()?"none":"");document.getElementById("ollama-fields").style.display=(pv==="ollama"?"":"none");}
   setProviderSel.addEventListener("change",syncProviderFields);
   function setOllamaNote(t,isErr){var el=document.getElementById("set-ollama-status");if(el){el.textContent=t;el.style.color=isErr?"var(--danger)":"var(--muted)";}}
   document.getElementById("set-ollama-test").addEventListener("click",function(){
@@ -17068,7 +17085,7 @@ margin-left: -22px;
   var setThemeSeg=document.getElementById("set-theme-seg");
   function syncThemeSeg(){var t=curTheme();setThemeSeg.querySelectorAll("button").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-th")===t);});}
   setThemeSeg.addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;applyTheme(b.getAttribute("data-th"));syncThemeSeg();});
-  document.getElementById("settings-btn").addEventListener("click",function(){setApiKeyI.value=apiKey;fillModelFields();setProviderSel.value=aiProvider;ollamaUrlI.value=ollamaUrl;ollamaModelI.value=ollamaModel;syncProviderFields();document.getElementById("set-gcal-default").checked=gcalDefault;document.getElementById("set-gcal-count").checked=gcalCount;document.getElementById("set-gcal-arch").checked=!!gcalArchOn;try{refreshArchInfo();}catch(_e){}document.getElementById("set-gcal-pomo").checked=!!gcalAuto.pomo;document.getElementById("set-gcal-goal").checked=!!gcalAuto.goal;document.getElementById("set-sb-url").value=sbUrl;document.getElementById("set-sb-key").value=sbKey;updateSbUI();document.getElementById("set-zoom").value=zoomPref;document.getElementById("set-lang").value=lang;document.getElementById("set-pgap").checked=!!settings.pgap;try{drawPetPick();}catch(_e){}document.getElementById("set-minseg").value=String(minSeg());try{refreshGbf();}catch(_e){}syncThemeSeg();settingsOverlay.classList.add("on");});
+  document.getElementById("settings-btn").addEventListener("click",function(){setApiKeyI.value=apiKey;fillModelFields();setProviderSel.value=(isMeowlyDriver()?aiProv():aiProvider);ollamaUrlI.value=ollamaUrl;ollamaModelI.value=ollamaModel;syncProviderFields();document.getElementById("set-gcal-default").checked=gcalDefault;document.getElementById("set-gcal-count").checked=gcalCount;document.getElementById("set-gcal-arch").checked=!!gcalArchOn;try{refreshArchInfo();}catch(_e){}document.getElementById("set-gcal-pomo").checked=!!gcalAuto.pomo;document.getElementById("set-gcal-goal").checked=!!gcalAuto.goal;document.getElementById("set-sb-url").value=sbUrl;document.getElementById("set-sb-key").value=sbKey;updateSbUI();document.getElementById("set-zoom").value=zoomPref;document.getElementById("set-lang").value=lang;document.getElementById("set-pgap").checked=!!settings.pgap;try{drawPetPick();}catch(_e){}document.getElementById("set-minseg").value=String(minSeg());try{refreshGbf();}catch(_e){}syncThemeSeg();settingsOverlay.classList.add("on");});
   // ---------- 设置：最近常用 ----------
   var recentSet=load("tt_recentset",[])||[];
   function paneOf(el){var p=el.closest?el.closest(".set-pane"):null;return p?p.getAttribute("data-pane"):null;}
@@ -17655,7 +17672,7 @@ margin-left: -22px;
   // tt_folders = 书和笔记共用的那棵文件夹树（书架以前那份 tt_rdfolders 从来没进过同步，换台设备就没了）。
   // tt_nbfolders 留着不删：别的设备可能还没升级，等它上来好一起并进 tt_folders。
   function sbStatus(t,isErr){var el=document.getElementById("set-sb-status");if(el){el.textContent=t;el.style.color=isErr?"var(--danger)":"var(--muted)";}}
-  function updateSbUI(){var btn=document.getElementById("set-sb-auth"),ab=document.getElementById("acct-login"),as=document.getElementById("acct-status");
+  function updateSbUI(){if(SYNC_KIND==="meowly")return meowlyUpdateUI();var btn=document.getElementById("set-sb-auth"),ab=document.getElementById("acct-login"),as=document.getElementById("acct-status");
     var ready=!!(sbUrl&&sbKey);
     if(btn){btn.disabled=!ready;btn.textContent=!ready?"登录":(sbUser?"退出登录":"用 Google 登录");}
     if(!ready)sbStatus("先填 Supabase 网址和 anon key，保存后再登录");
@@ -17822,7 +17839,9 @@ margin-left: -22px;
     if(kept.length)try{pLog("拉取时保住本机刚改还没上云的",{keys:kept.join(",")});}catch(e){}
     try{LS.setItem("tt_pullat",JSON.stringify(Date.now()));}catch(e){}
     if(bad.length)try{lsWarn(bad[0]);}catch(e){}}
-  function reloadAllFromStorage(){
+  // 重画：没传 later（旧驱动、legacy 的所有调用）就当场画；meowly 传一个数组进来，变量照样当场重读，重画攒着下一拍一起做
+  function rdDraw(later,fn){if(later)later.push(fn);else fn();}
+  function reloadAllFromStorage(later){
     evTomb=load("tt_evdel",{})||{};gTomb=load("tt_gdel",{})||{};   // 先把两张墓碑读回来，再决定哪些事件不该还在
     gcalArchOn=load("tt_gcalarch",gcalArchOn);
     events=load("tt_events",[])||[];evSyncAt=Date.now();   // 内存刚跟盘对齐，写盘合并的「上次对账」从现在起算
@@ -17835,23 +17854,23 @@ margin-left: -22px;
     words=load("tt_words",[])||[];wbTrash=load("tt_wbtrash",{})||{};catMemo=load("tt_catmemo",{})||{};mateMemo=load("tt_matememo",{})||{};
     // pSlots 必须还是同一个数组（渲染和点击都持着它），所以原地换内容
     try{var _sl=load("tt_pomoslots",[])||[];pSlots.length=0;_sl.forEach(function(x){pSlots.push(x);});renderSlots(true);}catch(e){}taxRecs=load("tt_taxrec",[])||[];taxRates=load("tt_taxrates",{})||{};
-    recipes=load("tt_recipes",[])||[];orders=load("tt_orders",[])||[];shareOn=load("tt_shareon",false);if(state.tab==="food")renderFood();
-    skills=load("tt_skills",[])||[];if(state.tab==="todo")try{renderSkills();}catch(e){}
-    people=load("tt_people",[])||[];recs=load("tt_recs",[])||[];if(state.tab==="rec")try{recRenderList();}catch(e){}   // 云端拉下来的是文字，音频还在各自的机器上
+    recipes=load("tt_recipes",[])||[];orders=load("tt_orders",[])||[];shareOn=load("tt_shareon",false);rdDraw(later,function(){if(state.tab==="food")renderFood();});
+    skills=load("tt_skills",[])||[];rdDraw(later,function(){if(state.tab==="todo")try{renderSkills();}catch(e){}});
+    people=load("tt_people",[])||[];recs=load("tt_recs",[])||[];rdDraw(later,function(){if(state.tab==="rec")try{recRenderList();}catch(e){}});   // 云端拉下来的是文字，音频还在各自的机器上
     gluRecs=load("tt_glu",[])||[];var _gc=load("tt_glucfg",null);if(_gc&&typeof _gc==="object")gluCfg=_gc;
     bodyRecs=load("tt_body",[])||[];var _bc=load("tt_bodycfg",null);if(_bc&&typeof _bc==="object"){bodyCfg=_bc;if(!bodyCfg.on||!bodyCfg.on.length)bodyCfg.on=["w","waist","hip","thigh","calf"];}
-    if(state.tab==="body")try{renderBody();gluRenderCard();}catch(e){}var wg=load("tt_wbgroups",null);if(wg&&wg.list&&wg.list.length)wbGroups=wg;var dp=load("tt_dictprefs",null);if(dp){dictPrefs=dictPrefsFix(dp);}
+    rdDraw(later,function(){if(state.tab==="body")try{renderBody();gluRenderCard();}catch(e){}});var wg=load("tt_wbgroups",null);if(wg&&wg.list&&wg.list.length)wbGroups=wg;var dp=load("tt_dictprefs",null);if(dp){dictPrefs=dictPrefsFix(dp);}
     // 下面这些以前只写进了 localStorage，没回到内存里的变量 —— 换台设备登录，
     // 云端明明拉下来了，记账/术语表/文件夹树还是空的，非得刷新一次页面才看得见。
     // 更要命的是内存里那份空的一旦被写回去（在记账页随手点个「月/年」就会），
     // 会把云端的真数据顶掉。所以这里跟着一起重读。
-    try{if(railApply)railApply();}catch(e){}   // 左侧导航顺序也跟着云端走
+    rdDraw(later,function(){try{if(railApply)railApply();}catch(e){}});   // 左侧导航顺序也跟着云端走
     var _dd=evDropDemo();if(_dd)try{pLog("清掉云端带下来的示例事件",{n:_dd});}catch(e){}
     mnTxns=load("tt_txns",[])||[];mnRules=load("tt_mnrules",null)||{};
     var _mn=load("tt_mncfg",null);if(_mn&&typeof _mn==="object")mnCfg=_mn;
     try{mnCatIdx();}catch(e){}
-    if(state.tab==="money")try{mnRender();}catch(e){}
-    if(state.tab==="tax")try{renderTax();}catch(e){}
+    rdDraw(later,function(){if(state.tab==="money")try{mnRender();}catch(e){}});
+    rdDraw(later,function(){if(state.tab==="tax")try{renderTax();}catch(e){}});
     terms=load("tt_terms",[])||[];
     notes=load("tt_notes",[])||[];   // 漏了很久：云端拉完 / 别的网页写过之后，笔记本还停在旧的那份
     var _fd=load("tt_folders",null);if(_fd&&_fd.length){folders=_fd;fxReady=Promise.resolve(folders);}
@@ -17860,8 +17879,8 @@ margin-left: -22px;
     gcalCount=load("tt_gcalcount",gcalCount);
     apiModel=load("tt_aimodel","")||apiModel;aiProvider=load("tt_aiprovider","")||aiProvider;
     ollamaUrl=load("tt_ollamaurl","")||ollamaUrl;ollamaModel=load("tt_ollamamodel","")||ollamaModel;
-    try{renderCatSettings();refreshCatSelects();}catch(e){}
-    applyTheme(settings.theme||curTheme());try{applyIcon(settings.icon);drawIconPick();}catch(e){}renderCal();renderTodos();renderDashboard();if(state.tab==="stats")renderStatsView();if(state.tab==="dict"){updateWbCount();renderWordbook();refreshLookup();}}
+    rdDraw(later,function(){try{renderCatSettings();refreshCatSelects();}catch(e){}});
+    rdDraw(later,function(){applyTheme(settings.theme||curTheme());try{applyIcon(settings.icon);drawIconPick();}catch(e){}renderCal();renderTodos();renderDashboard();if(state.tab==="stats")renderStatsView();if(state.tab==="dict"){updateWbCount();renderWordbook();refreshLookup();}});}
   function pullCloud(){if(!SB||!sbUser||pulling)return;pulling=true;sbStatus("同步中…");
     SB.from("states").select("data,updated_at").eq("user_id",sbUser.id).maybeSingle().then(function(r){pulling=false;
       if(r.error){sbStatus("同步出错："+r.error.message,true);return;}
@@ -17876,6 +17895,7 @@ margin-left: -22px;
       else{pulledOnce=true;try{gcalArchive();}catch(e){}pushCloud();try{ledCheck();}catch(_e){}}   // 云端还没有这一行：这台就是第一台，推上去
     },function(err){pulling=false;sbStatus("同步出错："+String(err),true);});}
   function initSupabase(){
+    if(SYNC_KIND!=="legacy")return;
     if(SB)return;
     if(!window.supabase||!sbUrl||!sbKey){sbSettled=true;return;}   // 这台压根不连云端：归档不用再等它表态
     // 必须是 pkce：默认的 implicit flow 只把 provider_token 带回来，
@@ -17897,7 +17917,7 @@ margin-left: -22px;
     }else updateSbUI();
       sbSettled=true;},function(){sbSettled=true;});}
   // Google 只在"第一次同意"时给 refresh token。所以还没存到的时候要带 prompt=consent 再要一次。
-  function gcalHasRT(){return !!(sbUser&&load("tt_grt_"+sbUser.id,false));}
+  function gcalHasRT(){if(SYNC_KIND==="meowly")return cloudSignedIn()&&!!load("tt_gcalsrv",false);return !!(sbUser&&load("tt_grt_"+sbUser.id,false));}
   function grtDiag(o){save("tt_grtdiag",o);try{updateGcalUI();}catch(e){}}
   function stashRefreshToken(session){
     if(!SB||!session||!session.user)return;
@@ -17944,6 +17964,7 @@ margin-left: -22px;
       .catch(function(err){grtDiag({ok:false,why:"db",msg:String(err)});});}
   // 一键：直接带 consent 重新授权一次，不用先退出再登录
   function gcalRelink(){
+    if(SYNC_KIND==="meowly")return meowlyGcalConnect();
     if(!SB){ttAlert("Supabase 还没加载好，稍等几秒再点");return;}
     save("tt_grtdiag",null);
     SB.auth.signInWithOAuth({provider:"google",options:{
@@ -17958,7 +17979,7 @@ margin-left: -22px;
     if(gBrokerT)return gBrokerT;                                  // 同一时刻只发一个请求
     gBrokerT=gcalTokenRequest().then(function(o){
       gBrokerT=null;
-      if(!o)return null;
+      if(!o){if(SYNC_KIND==="meowly")gBrokerDead=Date.now()+MEOWLY_GCAL_RETRY_MS;return null;}   // meowly 的 null = 离线：隔几分钟再问
       if(o.ok&&o.j&&o.j.access_token){
         gToken=o.j.access_token;gSilentFail=0;
         save("tt_gcal","1");save("tt_gtok",{t:gToken,exp:Date.now()+((o.j.expires_in||3600)-120)*1000});
@@ -17976,11 +17997,14 @@ margin-left: -22px;
     if(s&&s.t&&s.exp>Date.now()+60000){gToken=s.t;return Promise.resolve(gToken);}
     if(!load("tt_gcal","")&&!cloudSignedIn())return Promise.resolve(null);
     return gcalBroker().then(function(t){
+      if(!t&&SYNC_KIND==="meowly")meowlyGcalUI();      // 续不到：设置页的字跟着改（410 之后不再显示 ✅、不停在「正在自动续…」）
       if(t||quiet)return t;
+      if(SYNC_KIND==="meowly")return null;               // 新网址不在旧 OAuth 客户端的授权来源里：不退回 GIS 弹窗
       trySilentGcal();                                   // 没有中转就退回老办法（多半会失败，然后提示你点一下）
       return null;});}
   function adoptProviderToken(tok){if(!tok)return;gToken=tok;save("tt_gcal","1");save("tt_gtok",{t:tok,exp:Date.now()+3540*1000});try{onGcalConnected();}catch(e){}try{updateSbUI();}catch(e){}}
   function cloudAuthClick(){
+    if(SYNC_KIND==="meowly")return meowlyAuthClick();
     if(!sbUrl||!sbKey){ttAlert("先去「☁️ 云同步」页填 Supabase 网址和 anon key，点保存，再登录");return;}
     if(!SB)initSupabase();
     if(!SB){ttAlert("Supabase 还没加载好（或网址不对），稍等几秒或检查网址");return;}
@@ -18020,16 +18044,23 @@ margin-left: -22px;
   function isMeowlyDriver(){return SYNC_KIND==="meowly";}
   function cloudSignedIn(){
     if(SYNC_KIND==="legacy")return !!(SB&&sbUser);
-    return false;}
+    return !!meowlyMe;}
   // 调 Edge Function 前的闸：legacy 还要有 sbUrl（设置里清空网址后 SB/sbUser 仍在，直到刷新）
   function cloudFnReady(){return SYNC_KIND==="legacy"?!!(SB&&sbUser&&sbUrl):cloudSignedIn();}
-  function cloudUserId(){return (SYNC_KIND==="legacy"&&sbUser&&sbUser.id)||"";}
-  function cloudEmail(){return (SYNC_KIND==="legacy"&&sbUser&&sbUser.email)||"";}
+  function cloudUserId(){if(SYNC_KIND==="meowly")return (meowlyMe&&meowlyMe.id)||"";return (SYNC_KIND==="legacy"&&sbUser&&sbUser.id)||"";}
+  function cloudEmail(){if(SYNC_KIND==="meowly")return (meowlyMe&&meowlyMe.email)||"";return (SYNC_KIND==="legacy"&&sbUser&&sbUser.email)||"";}
   function cloudStore(bucket){
     if(SYNC_KIND==="legacy")return SB.storage.from(bucket);
+    if(meowlyApiReady())return meowlyApi().storage(bucket);   // 和 SB.storage.from 同形状的外壳（词典、录音音频）
     var nope=function(){return Promise.resolve({data:null,error:{message:"未登录"}});};
     return {upload:nope,download:nope,list:nope,createSignedUrl:nope,remove:nope};}
   function gcalTokenRequest(){
+    if(SYNC_KIND==="meowly"){
+      if(!meowlyApiReady())return Promise.resolve(null);
+      return Promise.resolve().then(function(){return meowlyApi().googleToken();}).then(function(o){
+        if(o&&o.ok)save("tt_gcalsrv",true);                          // 服务器上存着 Google 的长期授权
+        else if(o&&(o.st===404||o.st===410))save("tt_gcalsrv",false);  // 没存过 / 你在 Google 那边撤了
+        return o||null;});}                                            // null = 离线（gcalBroker 会退避）
     if(SYNC_KIND!=="legacy")return Promise.resolve(null);
     if(!SB||!sbUser||!sbUrl)return Promise.resolve(null);
     return SB.auth.getSession().then(function(r){
@@ -18038,7 +18069,10 @@ margin-left: -22px;
         method:"POST",headers:{Authorization:"Bearer "+s.access_token,apikey:sbKey,"Content-Type":"application/json"}})
         .then(function(res){return res.json().then(function(j){return{ok:res.ok,st:res.status,j:j};});});
     });}
+  // body：legacy 是 JSON 字符串（Edge Function 的 POST 正文），meowly 是对象 {start?}（GET 的查询参数）
   function akahuRequest(body){
+    if(SYNC_KIND==="meowly")return meowlyApiReady()?meowlyApi().akahuTransactions(body&&typeof body==="object"?body:{})
+      :Promise.resolve({ok:false,j:{error:"no_auth"}});
     if(SYNC_KIND!=="legacy")return Promise.resolve({ok:false,j:{error:"no_auth"}});
     if(!SB||!sbUser||!sbUrl)return Promise.reject(new Error("no_sburl"));   // 防御：mnSync 的闸已拦住；真到这里就走「连不上 Edge Function」分支，不发请求
     return SB.auth.getSession().then(function(r){
@@ -18050,15 +18084,1156 @@ margin-left: -22px;
       }).then(function(res){return res.json().then(function(j){return{ok:res.ok,j:j};},
         function(){return {ok:false,j:{error:"bad_response"}};});});
     });}
-  function ledIsMember(){return !!(LED&&LED.role==="member");}
-  function syncSaved(k){}
+  function ledIsMember(){if(SYNC_KIND==="meowly")return meowlyLedgerRole()==="editor";return !!(LED&&LED.role==="member");}
+  // save() 每存一个键都会调它：meowly 下把云同步键告诉同步客户端（页面启动时、客户端建好之前存的不用补：客户端第一轮会全部比一遍）
+  function syncSaved(k){
+    if(SYNC_KIND!=="meowly"||!meowlyClient||!CLOUD_KEYS||CLOUD_KEYS.indexOf(k)<0)return;
+    try{meowlyClient.notifySaved(k);}catch(e){meowlyLog("notifySaved",e);}}
+  // 页面有意整批清空这个键（「全部删除」「清空这个记录」之类）：在 save() 之前调，这次大批删除照推，不被防误删的熔断拦下
+  function syncCleared(k){
+    if(SYNC_KIND!=="meowly"||!meowlyClient||!CLOUD_KEYS||CLOUD_KEYS.indexOf(k)<0)return;
+    try{meowlyClient.notifySaved(k,{intentional:true});}catch(e){meowlyLog("notifySaved",e);}}
   function syncPullNow(){
     if(SYNC_KIND==="legacy")pullCloud();
+    else if(meowlyClient)return meowlyClient.pullNow();
     return Promise.resolve();}
   function legacyReadonlyNote(){sbStatus("旧网站已只读（数据在新网站）",false);}
+  // ---- meowly 驱动（新网址）：启动、登录、离线、状态、保存通知、登录的设备 ----
+  // 身份记两份：
+  //   tt_syncme   = 现在登录的是谁 {id,email,name}。离线打开时靠它认人；退出登录、登录过期就删。
+  //   tt_syncacct = 本机这份数据属于哪个账号 {id[,replace:1]}，退出登录也留着 —— 换了人登录才认得出来。
+  // 换账号（meowlySwitchAccount）：删同步库 → 记下本机的书和录音属于上一个账号（tt_localforeign）→ 写新的 tt_syncme
+  //   （别的标签页看到换了人就停下、重新载入）→ 清掉上一个账号的云同步键和几样会被并进新账号的本机键 → 写 tt_syncacct
+  //   {新id,replace:1} → 整页重新载入。这页不启动客户端：它内存里还是上一个账号的数据（旧的重读会把空了的键留成旧值）。
+  //   重新载入后用 firstSyncMode 'replace' 启动；replace:1 在第一次「已同步」之后去掉。
+  var MEOWLY_OFFLINE="离线，恢复后自动同步";
+  var MEOWLY_LOGIN_NOTES={denied:"这个 Google 账号还没开通 Meowly，请找运维负责人",error:"登录没成功，请再试一次",cancelled:"已取消登录"};
+  var MEOWLY_SESS_HEAD='<div class="set-row-t" style="margin-bottom:6px">🔐 登录的设备</div>';
+  var MEOWLY_FLUSH_MS=5000;                             // 退出登录前那一轮同步最多等多久
+  var MEOWLY_SWITCH_PAUSE_MS=500;                       // 写下换账号标记后先停一下：让别的标签页停掉同步、扩展把攒的生词交过来（收下就丢）
+  var MEOWLY_FROZEN_OTHER="别的标签页正在换账号：这页先停下（改动不会保存），换完会自动重新载入；一直这样的话请刷新页面";
+  // 换账号时一起清掉的本机键：别人分享来的、空间列表、上一个账号的 Google 授权和欠 Google 的删除、
+  // 没跑完 / 没记进日历的番茄钟、旧书架 —— 留着的话会被并进新账号的云同步键（另外 tt_gcal*、tt_grt_* 按前缀清）；
+  // 上一个账号的搬家记录（已恢复过、等着的搬家码、「没有要恢复的」那次检查）—— 新账号要自己查、自己搬
+  var MEOWLY_DROP_KEYS=["tt_sharedin","tt_syncspaces","tt_gtok","tt_gpend","tt_grtdiag","tt_pomorun","tt_pomomates","tt_pomoseen","tt_pomolost","tt_rdfolders","tt_ghtoken",
+    "tt_moved","tt_movecode","tt_movechk"];
+  var meowlyMe=null,meowlyClient=null,meowlyApiObj=null,meowlyBooted=false,meowlySettled=false,
+      meowlyStatusText="",meowlyStatusErr=false,syncBannerKind="",meowlyLeaving=false,
+      meowlyXtabLater=false,meowlyXtabT=null,meowlyAcctAtLoad="",meowlyDraws=null,meowlyDrawT=null,
+      meowlyReadOnly=false,meowlySwitchingHere=false,meowlyOkWaiters=[],meowlyOkN=0;
+  function meowlyLog(what,e){try{console.error("meowly: "+what,e);}catch(_e){}}
+  // 登录的设备、请求头里的设备名："Windows · Chrome"、"iPhone · Safari"……认不出就是「浏览器」
+  function meowlyDeviceName(ua){
+    var s=String(ua||""),os="",br="";
+    if(/iPhone/.test(s))os="iPhone";else if(/iPad/.test(s))os="iPad";else if(/Android/.test(s))os="Android";
+    else if(/Windows/.test(s))os="Windows";else if(/Macintosh|Mac OS X/.test(s))os="Mac";
+    else if(/CrOS/.test(s))os="ChromeOS";else if(/Linux/.test(s))os="Linux";
+    if(/Edg(e|A|iOS)?\//.test(s))br="Edge";else if(/SamsungBrowser\//.test(s))br="Samsung";else if(/OPR\/|Opera/.test(s))br="Opera";
+    else if(/Firefox\/|FxiOS\//.test(s))br="Firefox";else if(/CriOS\/|Chrome\//.test(s))br="Chrome";
+    else if(/Version\/[\d.]+.*Safari\//.test(s))br="Safari";
+    return os&&br?(os+" · "+br):(os||br||"浏览器");}
+  function meowlyApi(){
+    if(!meowlyApiObj)meowlyApiObj=window.MeowlySync.createApi({apiBase:""});
+    return meowlyApiObj;}
+  function meowlyApiReady(){return !!(window.MeowlySync&&typeof window.MeowlySync.createApi==="function");}
+  // 新站自己的簿记键（不是云同步键，不走 save()）；v 为 null = 删掉。写不进返回 false
+  function meowlyPut(k,v){
+    try{if(v==null)LS.removeItem(k);else LS.setItem(k,JSON.stringify(v));return true;}
+    catch(e){try{lsWarn(k);}catch(_e){}return false;}}
+  function meowlyCached(k){
+    var v=null;try{v=JSON.parse(LS.getItem(k)||"null");}catch(e){}
+    return (v&&typeof v==="object"&&typeof v.id==="string"&&v.id)?v:null;}
+  // 本机的书（books）和录音（recs）各是哪个账号的：本机→云的镜像（笔记本镜像等）跳过不是现在这个账号（tt_syncacct）的。
+  // tt_localforeign = {v:2, eras:[{owner,before}…], who:{账号id:{books:[id…],recs:[id…]}}}：
+  //   who 点名记下：换账号时本机有的（算上一个账号的），搬家恢复进来的（算恢复时这个账号的）；
+  //   没点名的认 id 里的创建时间（"b"/"r"+uid()）：落在哪一段换账号之前就是那段的 owner 的 —— 当时书库读不出来、名单漏了也不怕；
+  //   换账号之后才有的算现在这个账号的。所以 A→B→A 之后 A 自己的书照常镜像，B 的不镜像。
+  //   旧形状 {before,books,recs} 没记主人：主人当成 ""（谁登录都算外来的，和原来一样）。legacy 一律 false
+  function meowlyForeignRead(){
+    var f=null;try{f=JSON.parse(LS.getItem("tt_localforeign")||"null");}catch(e){}
+    if(!f||typeof f!=="object")return null;
+    var ids=function(a){return Array.isArray(a)?a.map(String):[];},who=Object.create(null);   // 键是账号 id：不用普通对象（"__proto__"）
+    if(f.v!==2){who[""]={books:ids(f.books),recs:ids(f.recs)};return {eras:+f.before>0?[{owner:"",before:+f.before}]:[],who:who};}
+    if(f.who&&typeof f.who==="object")Object.keys(f.who).forEach(function(o){var g=f.who[o]||{};who[o]={books:ids(g.books),recs:ids(g.recs)};});
+    var eras=(Array.isArray(f.eras)?f.eras:[]).filter(function(e){return !!e&&+e.before>0;})
+      .map(function(e){return {owner:String(e.owner||""),before:+e.before};}).sort(function(a,b){return a.before-b.before;});
+    return {eras:eras,who:who};}
+  function meowlyListed(who,kind,s){
+    var os=Object.keys(who);
+    for(var i=0;i<os.length;i++)if((who[os[i]][kind]||[]).indexOf(s)>=0)return os[i];
+    return null;}
+  function meowlyEraOwner(eras,kind,s){
+    var pf=kind==="books"?"b":"r",u=s.charAt(0)===pf?s.slice(1):s,t=parseInt(u.slice(0,-5),36);
+    if(!(t>15e11))return null;
+    for(var i=0;i<eras.length;i++)if(t<=eras[i].before)return eras[i].owner;
+    return null;}
+  // 本机这份数据属于哪个账号（tt_syncacct；没有就用登录的）
+  function meowlyDataOwner(){var a=meowlyCached("tt_syncacct");return (a&&a.id)||(meowlyMe&&meowlyMe.id)||"";}
+  function localForeign(kind,id){
+    if(SYNC_KIND!=="meowly"||!id)return false;
+    var f=meowlyForeignRead();if(!f)return false;
+    var s=String(id),o=meowlyListed(f.who,kind,s);
+    if(o===null)o=meowlyEraOwner(f.eras,kind,s);
+    return o!==null&&(o===""||o!==meowlyDataOwner());}
+  // who 加上 adds（[[kind,id,owner]…]）：一个 id 只记在一个账号名下（后记的算）。返回新的，不改原来的
+  function meowlyWhoWith(who,adds){
+    var out=Object.create(null),hit={};
+    adds.forEach(function(x){hit[x[0]+"\n"+x[1]]=1;});
+    Object.keys(who).forEach(function(o){
+      out[o]={books:who[o].books.filter(function(s){return !hit["books\n"+s];}),recs:who[o].recs.filter(function(s){return !hit["recs\n"+s];})};});
+    adds.forEach(function(x){
+      var g=out[x[2]]||{books:[],recs:[]};
+      if(g[x[0]].indexOf(x[1])<0)g={books:x[0]==="books"?g.books.concat([x[1]]):g.books,recs:x[0]==="recs"?g.recs.concat([x[1]]):g.recs};
+      out[x[2]]=g;});
+    return out;}
+  function meowlyStatus(t,isErr){meowlyStatusText=String(t);meowlyStatusErr=!!isErr;sbStatus(meowlyStatusText,meowlyStatusErr);}
+  // 换账号标记 tt_switching = {to:新账号id, t:时刻}：换账号的那一页第一步就写，最后一步删。
+  // 它在的时候没有哪一页启动同步客户端（换账号的那一页除外），正在同步的标签页看到它就停
+  function meowlySwitchMark(){
+    var v=null;try{v=JSON.parse(LS.getItem("tt_switching")||"null");}catch(e){}
+    return (v&&typeof v==="object")?v:null;}
+  // 冻住这一页：停同步、不再重读内存、不跟别的标签页互动、save() 什么都不写（只读），状态栏和横幅说清楚
+  function meowlyFreeze(text){
+    meowlyLeaving=true;meowlyReadOnly=true;
+    var cl=meowlyClient;meowlyClient=null;
+    if(cl)try{cl.stop();}catch(e){meowlyLog("stop",e);}
+    meowlyStatus(text,true);
+    syncBanner(esc(text),"readonly");}
+  // save() 第一句：这页只读时什么都不写（返回 false，和「存不下」一样）；legacy 永远 false
+  function syncSaveBlocked(){
+    if(SYNC_KIND!=="meowly"||!meowlyReadOnly)return false;
+    if(!meowlySwitchingHere&&syncBannerKind!=="readonly")syncBanner(esc(meowlyStatusText||"这页现在只读，改动不会保存"),"readonly");
+    return true;}
+  // 页面自己的 storage 监听开头问它：这页在换账号 / 冻住 / 要重新载入时整个不管；legacy 永远 false
+  function syncLeaving(){return SYNC_KIND==="meowly"&&!!meowlyLeaving;}
+  // 换账号的那一页：扩展递来的生词（上一个账号查的）回一句「收下了」让扩展清掉队列，但不并进来
+  function syncDiscardWords(list){
+    if(SYNC_KIND!=="meowly"||!meowlySwitchingHere)return false;
+    var took=[];(list||[]).forEach(function(it){if(it&&it.w)took.push(it.w);});
+    try{window.dispatchEvent(new CustomEvent("tt-ext-merged",{detail:{took:took}}));}catch(e){meowlyLog("tt-ext-merged",e);}
+    return true;}
+  // 别的标签页退出登录（或登录过期）：这页马上停同步（不刷新，照常能用）—— 不然别人一登录，它会带着上一个账号的内存跟着新 cookie 同步
+  function meowlySignedOutElsewhere(){
+    var cl=meowlyClient;meowlyClient=null;
+    if(cl)try{cl.stop();}catch(e){meowlyLog("stop",e);}
+    if(!meowlyMe)return;
+    meowlyMe=null;
+    meowlyStatus("已在别的标签页退出登录，这页不再同步",false);
+    meowlyAccountUI();}
+  function meowlyOkNow(){meowlyOkN++;var w=meowlyOkWaiters.splice(0);w.forEach(function(f){f();});}   // meowlyOkN：「已同步」了几次
+  // 顶部横幅（要用时才建，旧网站上没有这个元素）：kind ∈ offline / auth / readonly / move；html 由调用方拼好（状态、服务器给的字一律先 esc），空 = 收起
+  function syncBanner(html,kind){
+    var el=document.getElementById("sync-banner");
+    if(!el){if(!html)return;el=document.createElement("div");el.id="sync-banner";document.body.insertBefore(el,document.body.firstChild);}
+    if(!html){el.hidden=true;el.innerHTML="";el.removeAttribute("data-kind");syncBannerKind="";return;}
+    el.innerHTML=html;el.setAttribute("data-kind",kind||"");el.hidden=false;syncBannerKind=kind||"";
+    el.onclick=function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;
+      if(t.closest("[data-relogin]"))meowlyLogin();else if(t.closest("[data-move-open]"))moveOpenCard();};}
+  // 第一次跟服务器对完账：和旧驱动 pullCloud 落地那一刻做的一样。merge 和 replace（换账号）都在第一次「已同步」（整个拉完）时做
+  function meowlySettle(){
+    if(meowlySettled)return;
+    meowlySettled=true;pulledOnce=true;sbSettled=true;
+    try{gcalArchive();}catch(e){meowlyLog("gcalArchive",e);}
+    try{var p=reconcileNotes();if(p&&p.then)p.then(null,function(e){meowlyLog("reconcileNotes",e);});}catch(e){meowlyLog("reconcileNotes",e);}
+    try{extReady();}catch(e){meowlyLog("extReady",e);}}
+  function meowlySharedChanged(spaces){
+    sharedIn=load("tt_sharedin",[])||[];
+    if(state.tab==="food"&&foodTab==="share")renderFood();
+    if(spaces)meowlyLedgerRedraw(true);}               // 空间表变了（角色、空间名、账本没了）：开着的共享账本窗口跟着变（留住正在填的）
+  // 把内存跟盘对齐：变量当场重读（afterRemoteApply 的约定：返回时内存已经是新的），
+  // 重画（日历、待办、看板……）攒成一拍下一拍一起画 —— 首次同步一连几十页时不用每页都整页重画
+  function meowlyReload(){
+    var q=[],was=applyingCloud;applyingCloud=true;
+    try{reloadAllFromStorage(q);ltCfg=load("tt_ltcfg",null)||{};ltCfgFix();}
+    finally{applyingCloud=was;meowlyDraws=q;if(meowlyDrawT===null)meowlyDrawT=setTimeout(meowlyRedraw,0);}}
+  function meowlyRedraw(){
+    var q=meowlyDraws||[];meowlyDraws=null;meowlyDrawT=null;
+    if(meowlyLeaving)return;
+    var was=applyingCloud;applyingCloud=true;          // applyTheme 会存一次 tt_settings：不算本机改动
+    try{q.forEach(function(fn){try{fn();}catch(e){meowlyLog("重画",e);}});}
+    finally{applyingCloud=was;}}
+  // 换账号之后第一次「已同步」：换完了，去掉 replace 标记
+  function meowlyReplaceDone(){
+    var a=meowlyCached("tt_syncacct");
+    if(a&&a.replace&&meowlyMe&&a.id===meowlyMe.id)meowlyPut("tt_syncacct",{id:a.id});}
+  // 交给同步客户端的页面回调（client-sync 的 SyncHost）
+  var meowlyHost={
+    readKey:function(k){
+      var v=null;try{v=LS.getItem(k);}catch(e){return undefined;}
+      if(v===null||v===undefined)return undefined;
+      try{return JSON.parse(v);}catch(e){return undefined;}},
+    // 只写盘，从不通知同步（不走 save()）；写不下就喊出来并把错误交回给客户端（它会还原已写的键）
+    writeKeyFromRemote:function(k,v){
+      var was=applyingCloud;applyingCloud=true;
+      try{if(v===undefined)LS.removeItem(k);else LS.setItem(k,JSON.stringify(v));}
+      catch(e){try{lsWarn(k);}catch(_e){}throw e;}
+      finally{applyingCloud=was;}},
+    // 写完盘、提交 IndexedDB 之前调（回滚后还会再调一次）：把内存跟盘对齐（重画留到下一拍）。
+    // 「对完账」（meowlySettle）不在这里做：拉到一页（replace 时还有清本机那一下）不算，等第一次「已同步」（整个拉完）
+    afterRemoteApply:function(keys){
+      keys=keys||[];
+      meowlyReload();
+      if(keys.indexOf("tt_sharedin")>=0||keys.indexOf("tt_syncspaces")>=0)meowlySharedChanged(keys.indexOf("tt_syncspaces")>=0);},
+    // 状态按文字显示（里面可能有服务器给的字）。离线时每次重试都先报「同步中…」：横幅等这一轮有了结果再收
+    setStatus:function(text,level){
+      // 接手同步的标签页一开工（每一轮第一句就是这个）就看标记：storage 事件可能还没到，这里当场停下，这一轮什么都不发
+      if(!meowlySwitchingHere&&meowlySwitchMark()){meowlyFreeze(MEOWLY_FROZEN_OTHER);return;}
+      if(meowlyLeaving)return;
+      var t=String(text==null?"":text),ST=(window.MeowlySync&&window.MeowlySync.STATUS)||{};
+      meowlyStatus(t,level==="error");
+      if(level==="offline")syncBanner(esc(t),"offline");
+      else if(ST.authExpired&&t===ST.authExpired)syncBanner(esc(t)+' <button type="button" data-relogin>重新登录</button>',"auth");
+      else if(t!==ST.syncing&&(syncBannerKind==="offline"||(level==="ok"&&syncBannerKind==="auth")))syncBanner("");
+      if(level==="ok"){meowlySettle();meowlyReplaceDone();meowlyOkNow();}}
+  };
+  function meowlyLogin(){location.href=meowlyApi().loginUrl(location.pathname+location.search);}
+  // 马上同步一轮并等它有个结果（退出登录前把还没传上去的改动传完；「看看别人分享了什么」）；服务器没回应也最多等 MEOWLY_FLUSH_MS。
+  // 非负责人标签页的 pullNow 只是请负责人同步、马上返回：要等负责人下一个「已同步」
+  function meowlyFlush(){
+    var cl=meowlyClient;if(!cl)return Promise.resolve();
+    var lead=typeof cl.isLeader!=="function"||cl.isLeader();
+    return new Promise(function(res){
+      var done=false,t=null;
+      var fin=function(){
+        if(done)return;done=true;clearTimeout(t);
+        var i=meowlyOkWaiters.indexOf(fin);if(i>=0)meowlyOkWaiters.splice(i,1);
+        res();};
+      t=setTimeout(fin,MEOWLY_FLUSH_MS);
+      if(!lead)meowlyOkWaiters.push(fin);
+      Promise.resolve().then(function(){return cl.pullNow();}).then(null,function(e){meowlyLog("退出前同步",e);})
+        .then(function(){if(lead)fin();});});}
+  function meowlyAuthClick(){
+    if(!window.MeowlySync){ttAlert("同步模块没加载，刷新页面再试");return;}
+    if(!cloudSignedIn()){meowlyLogin();return;}
+    var t0=meowlyStatusText,e0=meowlyStatusErr;
+    meowlyStatus("先把还没传上去的改动传完，再退出登录…",false);
+    return meowlyFlush().then(function(){return meowlyApi().logout();}).then(function(r){
+      if(!r||(!r.ok&&r.kind!=="auth")){meowlyStatus(t0,e0);ttAlert("退出登录没成功："+((r&&r.message)||"未知原因"));return;}
+      if(meowlyClient)try{meowlyClient.stop();}catch(e){meowlyLog("stop",e);}
+      meowlyPut("tt_syncme",null);          // 下次打开不当成「登录过期」；tt_syncacct 留着，换人登录才认得出
+      location.reload();});}
+  // 账号页、云同步页的按钮和文字（云同步页只留「账号」一行：Supabase 网址和 key 在新网址上没用）
+  function meowlyAccountUI(){
+    var on=cloudSignedIn(),me=meowlyMe||{},label=on?"退出登录":"用 Google 登录";
+    var btn=document.getElementById("set-sb-auth"),ab=document.getElementById("acct-login"),as=document.getElementById("acct-status");
+    if(btn){btn.disabled=false;btn.textContent=label;}
+    if(ab){ab.disabled=false;ab.textContent=label;}
+    if(as){
+      if(on)as.innerHTML="已登录：<b>"+esc(me.email||me.name||me.id)+"</b><br>✓ 多设备云同步<br><span style=\"color:var(--muted)\">这台设备下次打开免登录。</span>";
+      else as.textContent="还没登录。点上面按钮用 Google 登录，开启多设备同步。";}
+    ["set-sb-url","set-sb-key"].forEach(function(id){
+      var el=document.getElementById(id),it=el&&el.closest(".set-item");if(it)it.style.display="none";});
+    sbStatus(meowlyStatusText||(on?"已登录：":"还没登录"),meowlyStatusErr);}
+  function meowlyUpdateUI(){meowlyAccountUI();moveCardRender();return meowlySessionsRender();}
+  // ---- 登录的设备（账号页 #sess-card，要用时才建：旧网站账号页的版面一点不变）----
+  function meowlyWhen(iso){
+    var d=new Date(iso);if(!iso||isNaN(d.getTime()))return "";
+    var p=function(n){return (n<10?"0":"")+n;};
+    return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes());}
+  // list = GET /api/sessions 的 sessions。纯函数
+  function meowlySessionsHtml(list){
+    list=Array.isArray(list)?list:[];
+    var others=0;
+    var rows=list.map(function(s){
+      s=s||{};var cur=s.current===true;if(!cur)others++;
+      return '<div class="sess-row"><div class="sess-t">'+esc(meowlyDeviceName(s.userAgent||""))+" · 最近使用 "+esc(meowlyWhen(s.lastSeenAt))+
+        (cur?'<span class="sess-me">这台设备</span>':"")+"</div>"+
+        '<button class="btn" type="button" data-sess="'+(cur?"self":esc(s.id))+'">'+(cur?"退出登录":"退出这台设备")+"</button></div>";}).join("");
+    if(!others)rows+='<div class="set-desc">没有其他登录的设备</div>';
+    return rows;}
+  function meowlySessMsg(t){var m=document.querySelector("#sess-card .sess-msg");if(m){m.textContent=t;m.style.color="var(--danger)";}}
+  function meowlySessCard(make){
+    var el=document.getElementById("sess-card");
+    if(el||!make)return el;
+    var pane=document.querySelector('.set-pane[data-pane="account"]');if(!pane)return null;
+    el=document.createElement("div");el.className="set-item";el.id="sess-card";pane.appendChild(el);
+    return el;}
+  function meowlySessionsRender(){
+    var on=isMeowlyDriver()&&!!window.MeowlySync&&cloudSignedIn(),el=meowlySessCard(on);
+    if(!el)return Promise.resolve();
+    if(!on){el.hidden=true;el.innerHTML="";return Promise.resolve();}
+    el.hidden=false;el.onclick=meowlySessClick;
+    if(!el.querySelector("[data-sess]"))el.innerHTML=MEOWLY_SESS_HEAD+'<div class="set-desc">读取中…</div>';
+    return meowlyApi().sessions().then(function(r){
+      if(r&&r.ok&&r.data){el.innerHTML=MEOWLY_SESS_HEAD+meowlySessionsHtml(r.data.sessions)+'<div class="set-desc sess-msg"></div>';return;}
+      el.innerHTML=MEOWLY_SESS_HEAD+'<div class="set-desc sess-msg"></div>';
+      meowlySessMsg("读不到登录的设备："+((r&&r.message)||"未知原因"));
+    },function(e){meowlyLog("sessions",e);meowlySessMsg("读不到登录的设备："+String(e&&e.message||e));});}
+  function meowlySessClick(e){
+    var b=e&&e.target&&e.target.closest?e.target.closest("[data-sess]"):null;if(!b||b.disabled)return;
+    var id=b.getAttribute("data-sess");
+    if(id==="self"){meowlyAuthClick();return;}
+    ttConfirm("让这台设备退出登录？它下次打开要重新登录。",{danger:true,anchor:b}).then(function(yes){
+      if(!yes)return;
+      b.disabled=true;
+      return meowlyApi().deleteSession(id).then(function(r){
+        if(r&&r.ok)return meowlySessionsRender();
+        b.disabled=false;meowlySessMsg((r&&r.message)||"没能让这台设备退出");});
+    }).then(null,function(err){b.disabled=false;meowlyLog("deleteSession",err);meowlySessMsg(String(err&&err.message||err));});}
+  // ---- 日历（Google 的长期授权存在服务器上）、银行同步出错文案、共享空间的成员与历史（Task 12）----
+  // 新界面都写在这里，不调用 ledger 块（那块留给 legacy，切换满 30 天后整块删）。
+  var MEOWLY_GCAL_RETRY_MS=5*60*1000;                   // 要日历 token 时离线（断网 / Cloudflare 报错页）：隔这么久再问
+  var MEOWLY_GCAL_WHY={access_denied:"你在 Google 那边没有同意",scope:"同意页上没有勾选日历权限",no_refresh_token:"Google 没给长期授权",
+    session:"登录状态变了，先重新登录",state:"授权过程过期了",exchange:"跟 Google 换授权时出错了"};
+  var MEOWLY_MN_OFF="连不上服务器（离线，或者登录门禁过期了）—— 联网后刷新页面，再点 🔄 同步";
+  // 记账页 🔄 同步失败时的那句话（服务器 /api/akahu/transactions 的旧格式错误码 + 客户端自己的 offline / bad_response / no_auth）
+  var MEOWLY_MN_ERR={
+    bad_jwt:"登录过期了，去 设置 → 👤 账号 重新登录一次",
+    no_auth:"要先登录才能同步 —— 设置 → 👤 账号 → 用 Google 登录",
+    not_owner:"银行同步只给服务器上 AKAHU_OWNER_EMAIL 设的那个账号用，现在登录的不是它 —— 换那个账号登录，或请运维负责人改设置",
+    akahu_auth:"Akahu 的 token 不对，或者你在 Akahu 撤了授权 —— 重新生成后请运维负责人换到服务器上",
+    akahu_txn:"Akahu 那边取流水出错了",
+    rate_limited:"同步得太勤了，过一会儿再点",
+    bad_request:"起始日期不对 —— 去记账设置里看看「从这天起记」",
+    invalid_response:"服务器返回的内容不对（可能网站刚更新过），刷新页面再试",   // 2xx 但正文不合 schema（服务器把上游的 invalid_response 放在 detail 里）
+    csrf:"请求被安全检查挡下了，刷新页面再试",internal:"服务器出错了，过一会儿再试",
+    offline:MEOWLY_MN_OFF,bad_response:MEOWLY_MN_OFF};   // bad_response：不是 JSON 的 4xx（比如门禁过期的 HTML 403），按离线说
+  var MEOWLY_ROLE={owner:"所有者",editor:"可编辑",viewer:"只能看"};
+  var MEOWLY_LEDGER_OPT={addRole:"editor",title:"一起记账的人"},MEOWLY_SHARE_OPT={addRole:"viewer",title:"能看的人"};
+  var MEOWLY_ADD_NOTE={editor:"对方用这个 Google 邮箱登录新网站后，就能一起看、记、改、删这本账，每一步都记在历史里。",
+    viewer:"对方用这个 Google 邮箱登录新网站后，在「👥 分享」里就能看到你的菜谱和想吃的菜（只能看，不能改）。"};
+  // 记账设置里属于账本的字段叫什么（与旧 LED_CFGN 同义）；机器自己写的那几项不进历史（与旧 LED_QUIET 同）
+  var MEOWLY_MNCFG_NAMES={accts:"银行账户",cats:"自定义分类",learned:"自动分类记下的商家",owners:"账户归属",payers:"付款人",
+    payerTax:"自动记税规则",afterTax:"税后到账的账户",taxAcct:"记税用的账户",payMin:"大额进账门槛",recur:"周期记账",since:"起始日期",
+    lastSync:"银行同步时间",impN:"导入批次",payerRules:"内置识别规则",alias:"显示名替换",piiMoved:"个人规则迁移"};
+  var MEOWLY_HIST_QUIET={lastSync:1,impN:1,learned:1,piiMoved:1};
+  var MEOWLY_FAIL_CODE={csrf:"请求被安全检查挡下了，刷新页面再试",internal:"服务器出错了，过一会儿再试"};
+  var MEOWLY_AUDIO_MISS="云端音频取不回来（可能登录过期、离线，或者服务器上已经没有了）。文字都在，可以只看不听。";
+  var meowlyGcalBack=false,meowlyMembers={},meowlyMembersErr={},meowlyMembersSeq={},meowlyHist=null,meowlyHistOpen=false,meowlyHistSeq=0,
+      meowlyAudioSrc="",meowlyAudioEl=null;
+  function meowlyOwn(o,k){return !!o&&Object.prototype.hasOwnProperty.call(o,k);}
+  // 失败的原因说成中文。服务器的标准错误体本来就是中文；不是标准错误体（门禁的 HTML 403、旧格式 {error:"csrf"} 之类）时
+  // 客户端只拿到「HTTP 403」，这里按错误码 / 状态码换成一句话。r 可以是 ApiFail、存储外壳的 {message}、Error 或字符串
+  function meowlyFailText(r){
+    var m=String((r&&typeof r==="object")?(r.message||""):(r||"")),code=(r&&typeof r.code==="string")?r.code:"";
+    if(meowlyOwn(MEOWLY_FAIL_CODE,code))return MEOWLY_FAIL_CODE[code];
+    var h=/^HTTP (\d{3})$/.exec(m);
+    if(!h)return m||"未知原因";
+    var st=+h[1];
+    if(st===401)return "登录过期了，重新登录一下";
+    if(st===403)return "被挡住了（可能是登录门禁过期了），刷新页面再试";
+    if(st===429)return "太频繁了，过一会儿再试";
+    if(st>=500)return "服务器出错了（HTTP "+st+"），过一会儿再试";
+    return "服务器没接受这个请求（HTTP "+st+"）";}
+  // 「收回本机」从服务器取回录音音频。取不回来（离线、登录过期、已经没了）或者拿回来的不像音频（门禁的 HTML 页、错误 JSON、空的）
+  // 就抛错 —— 调用方什么都不存、云端那份也不删
+  function meowlyAudioDownload(p){
+    return cloudStore(LT_BUCKET).download(p).then(function(r){
+      if(!r||r.error||!r.data)throw new Error("云端那份取不回来（"+meowlyFailText((r&&r.error)||"")+"），本机和云端都没动");
+      var b=r.data,t=String(b.type||"").toLowerCase();
+      if(!(b.size>0)||/^(text\/|application\/(json|xml|xhtml))/.test(t))throw new Error("云端拿回来的不像音频（"+(t||"没有类型")+"），本机和云端都没动");
+      return b;});}
+  // 本机已经存好之后删云端那份；删不掉就抛错（调用方不改记录：它还指着云端，本机这份当缓存，下次再收回一次就删）
+  function meowlyAudioDrop(p){
+    return cloudStore(LT_BUCKET).remove([p]).then(function(r){
+      if(r&&r.error)throw new Error("本机已经存好了一份，但云端那份这次没删掉（"+meowlyFailText(r.error)+"），联网后再点一次「收回本机」");});}
+  // 新网址给 <audio> 的云端地址（/api/files/audio/<id>）不先问服务器在不在：放不出来（没登录、离线、已经没了）时说一声。只挂一个监听
+  function meowlyAudioWatch(au,url){
+    meowlyAudioSrc=url;
+    if(!au||meowlyAudioEl===au)return;
+    meowlyAudioEl=au;
+    au.addEventListener("error",function(){
+      if(!meowlyAudioSrc||au.getAttribute("src")!==meowlyAudioSrc)return;   // 已经换成本机那份或别的了
+      var m=document.getElementById("lt-nomedia");if(m){m.hidden=false;m.textContent=MEOWLY_AUDIO_MISS;}});}
+  // 后台重画名单那块（名单回来、空间表变了）时留住正在填的邮箱（和焦点）和 #msp-msg 的提示；按钮操作成功后的重画不用它（表单该清空）
+  function meowlyKeepForm(root,draw){
+    var em=root.querySelector("#msp-email"),mg=root.querySelector("#msp-msg");
+    var ev=em?em.value:"",foc=!!em&&document.activeElement===em,mt=mg?mg.textContent:"",mc=mg?mg.className:"";
+    draw();
+    var em2=root.querySelector("#msp-email"),mg2=root.querySelector("#msp-msg");
+    if(em2&&ev)em2.value=ev;
+    if(em2&&foc)try{em2.focus();}catch(e){meowlyLog("focus",e);}
+    if(mg2&&mt&&!mg2.textContent){mg2.textContent=mt;mg2.className=mc;}}
+  // 连接 Google 日历：服务器给一个 Google 授权页的网址，跳过去；同意后服务器把你送回 /?gcal=connected
+  function meowlyGcalConnect(){
+    if(!meowlyApiReady()){ttAlert("同步模块没加载，刷新页面再试");return Promise.resolve();}
+    if(!cloudSignedIn()){ttAlert("要先登录：设置 → 👤 账号 → 用 Google 登录，再连接日历");return Promise.resolve();}
+    var st=document.getElementById("gcal-status"),t0=st?st.textContent:"";
+    if(st)st.textContent="正在打开 Google 授权…";
+    var fail=function(why){if(st)st.textContent=t0;ttAlert("连接 Google 日历没成功："+why);};
+    return meowlyApi().googleConnect().then(function(r){
+      var u=r&&r.ok&&r.data?r.data.url:"";
+      if(typeof u==="string"&&/^https:\/\//i.test(u)){location.href=u;return;}
+      fail(r&&!r.ok?meowlyFailText(r):"服务器给的网址不对");
+    },function(e){meowlyLog("googleConnect",e);fail(String(e&&e.message||e));});}
+  // 登录确认之后：刚连完日历回来（?gcal=connected）就马上要一次 token；平时和旧驱动开页面时一样，先把日历 token 续上
+  function meowlyGcalUI(){try{updateGcalUI();}catch(e){meowlyLog("updateGcalUI",e);}}
+  function meowlyGcalResume(){
+    var back=meowlyGcalBack,p=null;meowlyGcalBack=false;
+    meowlyGcalUI();
+    try{
+      if(back){gBrokerDead=0;p=gcalBroker().then(function(t){if(t&&!gRenewT)gcalKeepAlive();return t;});}
+      else p=gcalRenew(true);
+    }catch(e){meowlyLog("日历续期",e);return;}
+    p.then(meowlyGcalUI,function(e){meowlyLog("日历续期",e);});}
+  // 记账页 🔄 同步失败时显示的 HTML（服务器给的字一律 esc；认不出的码原样说出来）
+  function meowlyMnErr(j,st){
+    var c=String((j&&j.error)||"");
+    if(c==="bad_response"&&st>=200&&st<300)c="invalid_response";   // 2xx 但正文不合 schema；4xx 的才是门禁 / 离线那种
+    var t=meowlyOwn(MEOWLY_MN_ERR,c)?MEOWLY_MN_ERR[c]:("同步失败："+(c||"未知错误"));
+    return esc(t)+(j&&j.detail?(" <span style='opacity:.7'>("+esc(String(j.detail).slice(0,120))+")</span>"):"");}
+  // 本机同步下来的空间表（tt_syncspaces）里自己的那个账本 / 菜谱空间 {id,name,role}：和 resolveSpaces 同样的挑法
+  // （按 id 排；账本先 owner 后 editor，菜谱只要 owner）。没有 → null
+  function meowlyMySpace(kind){
+    var list=load("tt_syncspaces",[]);
+    if(!Array.isArray(list)||(kind!=="ledger"&&kind!=="recipes"))return null;
+    var mine=list.filter(function(s){return !!s&&typeof s==="object"&&typeof s.id==="string"&&!!s.id&&s.kind===kind;})
+      .sort(function(x,y){return x.id<y.id?-1:(x.id>y.id?1:0);});
+    var pick=function(role){for(var i=0;i<mine.length;i++)if(mine[i].role===role)return mine[i];return null;};
+    var s=pick("owner")||(kind==="ledger"?pick("editor"):null);
+    return s?{id:s.id,name:typeof s.name==="string"?s.name:"",role:s.role}:null;}
+  function meowlyLedgerRole(){return (meowlyMySpace("ledger")||{}).role||"";}
+  function meowlyRoleName(r){return meowlyOwn(MEOWLY_ROLE,r)?MEOWLY_ROLE[r]:String(r||"");}
+  function meowlyPersonName(m){return String(m.name||"")||String(m.email||"").split("@")[0];}
+  // 一个共享空间的名单（纯函数）。resp = GET members 的结果；opt = {addRole, title}。
+  // 一人一行「名字 · 邮箱 · 角色」，邀请一行「邮箱 · 等对方登录」；所有者另有「停止共享」「撤回邀请」和加人表单，别的角色只看名单
+  function meowlyMembersHtml(space,resp,meId,opt){
+    opt=opt||{};resp=(resp&&typeof resp==="object")?resp:{};
+    var own=!!space&&space.role==="owner";
+    var row=function(txt,btn){return '<div class="mn-rule led-m"><span class="nm">'+txt+'</span>'+(btn||"")+'</div>';};
+    var h='<div class="set-row-t msp-t">'+esc(opt.title||"名单")+'</div>';
+    (Array.isArray(resp.members)?resp.members:[]).forEach(function(m){
+      if(!m||typeof m!=="object")return;
+      h+=row('<b>'+esc(meowlyPersonName(m))+'</b> · '+esc(String(m.email||""))+' · '+esc(meowlyRoleName(m.role)),
+        own&&m.userId!==meId?'<button class="btn" type="button" data-msp="rm" data-uid="'+esc(String(m.userId||""))+'">停止共享</button>':"");});
+    (Array.isArray(resp.invites)?resp.invites:[]).forEach(function(v){
+      if(!v||typeof v!=="object")return;
+      h+=row(esc(String(v.email||""))+" · 等对方登录",
+        own?'<button class="btn" type="button" data-msp="revoke" data-email="'+esc(String(v.email||""))+'">撤回邀请</button>':"");});
+    if(own)h+='<div class="led-form"><input class="tx-in" id="msp-email" type="email" placeholder="再加一个人：对方登录用的 Google 邮箱">'+
+      '<button class="btn" type="button" data-msp="inv">加上</button></div>'+
+      '<p class="led-note">'+esc(meowlyOwn(MEOWLY_ADD_NOTE,opt.addRole)?MEOWLY_ADD_NOTE[opt.addRole]:"")+'</p>';
+    return h;}
+  // 名单区：读到过就画名单（读不到新的就留着上次的），从没读到过说原因，还没回来说 loading
+  function meowlyMembersBox(sp,opt,loading){
+    if(meowlyOwn(meowlyMembers,sp.id))return meowlyMembersHtml(sp,meowlyMembers[sp.id],cloudUserId(),opt);
+    if(meowlyOwn(meowlyMembersErr,sp.id))return '<div class="set-row-t msp-t">'+esc(opt.title)+'</div><div class="led-empty">读不到名单：'+esc(meowlyMembersErr[sp.id])+'</div>';
+    return '<div class="led-empty">'+esc(loading)+'</div>';}
+  function meowlyMembersSet(id,data){meowlyMembersSeq[id]=(meowlyMembersSeq[id]||0)+1;meowlyMembers[id]=data;delete meowlyMembersErr[id];}
+  function meowlyMembersLoad(sp){
+    var id=sp.id,n=meowlyMembersSeq[id]=(meowlyMembersSeq[id]||0)+1;   // 先后发了几次：最后发的那次说了算
+    return Promise.resolve().then(function(){return meowlyApi().spaces.members(id);}).then(function(r){
+      if(n!==meowlyMembersSeq[id])return;
+      if(r&&r.ok&&r.data)meowlyMembersSet(id,r.data);else meowlyMembersErr[id]=meowlyFailText(r);
+    },function(e){meowlyLog("读名单",e);if(n===meowlyMembersSeq[id])meowlyMembersErr[id]=meowlyFailText(e);});}
+  function meowlyNames(id){
+    var out={},r=meowlyOwn(meowlyMembers,id)?meowlyMembers[id]:null;
+    ((r&&Array.isArray(r.members))?r.members:[]).forEach(function(m){if(m&&typeof m.userId==="string")out[m.userId]=meowlyPersonName(m);});
+    return out;}
+  // 账本所有者叫什么（成员那边 🔄 同步时说「银行流水由 X 那边同步」）：读到过名单就用名单，没有就泛称
+  function meowlyLedgerOwner(){
+    var sp=meowlyMySpace("ledger"),r=sp&&meowlyOwn(meowlyMembers,sp.id)?meowlyMembers[sp.id]:null,o=null;
+    ((r&&Array.isArray(r.members))?r.members:[]).forEach(function(m){if(!o&&m&&m.role==="owner")o=m;});
+    return o?meowlyPersonName(o):"账本的所有者";}
+  // 历史一条的内容：流水「日期 · ±金额 币种 · 商家或摘要」、税务「日期 · 税务收入 金额」，其余是设置名；没有数据只写记录 id
+  function meowlyHistTxt(c,id,o){
+    var d=(o&&typeof o==="object")?o:null;
+    if(c==="txns"&&d){var a=+d.amt||0;return (d.d||"")+" · "+(a>0?"+":"")+a.toFixed(2)+" "+(d.cur||"NZD")+" · "+(d.merchant||d.desc||"（无摘要）");}
+    if(c==="taxrec"&&d)return (d.date||"")+" · 税务收入 "+(+d.gross||0).toFixed(2)+(d.payer?" · "+d.payer:"");
+    if(c==="mnrules")return "分类规则";
+    if(c==="taxrates")return "税率";
+    if(c==="mncfg"&&meowlyOwn(MEOWLY_MNCFG_NAMES,id))return MEOWLY_MNCFG_NAMES[id];
+    return id;}
+  // 共享账本的历史（纯函数）。entries = GET history 的结果（新到旧）；names = {userId: 显示名}。
+  // 一行「YYYY-MM-DD HH:MM · 作者 · 动作 内容」：作者没有（updatedBy 为 null）= 导入；同一条在列表里还有更早的 = 改了，否则记了；
+  // 删掉的内容取同一条更早那次的数据。切换前的旧历史不导入（只在 omen 上归档），所以从导入那一刻开始
+  function meowlyHistHtml(entries,names){
+    names=(names&&typeof names==="object")?names:{};
+    var list=(Array.isArray(entries)?entries:[]).filter(function(x){
+      return !!x&&typeof x==="object"&&typeof x.collection==="string"&&typeof x.id==="string"&&
+        !(x.collection==="mncfg"&&meowlyOwn(MEOWLY_HIST_QUIET,x.id));});
+    if(!list.length)return '<div class="led-empty">还没有记录。</div>';
+    return '<div class="led-hist">'+list.map(function(x,i){
+      var older=list.slice(i+1).filter(function(y){return y.collection===x.collection&&y.id===x.id;});
+      var prev=older.filter(function(y){return !y.deleted&&y.data!=null;})[0];
+      var who=x.updatedBy==null?"导入":(meowlyOwn(names,x.updatedBy)?String(names[x.updatedBy]):"某人");
+      var act=x.deleted?"删掉":(older.length?"改了":"记了");
+      var txt=meowlyHistTxt(x.collection,x.id,x.deleted?(prev&&prev.data):x.data);
+      return '<div class="led-h msp-h"><span class="w">'+esc(meowlyWhen(x.updatedAt))+'</span> · <b>'+esc(who)+'</b> · <span class="x">'+esc(act+" "+txt)+'</span></div>';
+    }).join("")+'</div>';}
+  // 共享账本窗口（记账页「👥 共享」，mnOpenWin 用；mnRender 时也会重画，所以只看已有的状态）
+  function meowlyLedgerHtml(){
+    var h='<div class="panel led-panel" data-mspbox="ledger">';
+    if(!cloudSignedIn())return h+'<p>要先登录：设置 → 👤 账号 → 用 Google 登录。</p></div>';
+    var sp=meowlyMySpace("ledger");
+    if(!sp)return h+'<p>现在没有共享账本。新网站上开共享账本的功能之后再做。</p></div>';
+    h+='<h3>共享账本</h3><p>这本账在共享空间「'+esc(sp.name)+'」里，你的角色：'+esc(meowlyRoleName(sp.role))+'。'+
+      '一起共享的：流水、税务记录、分类和规则、周期记账、银行账户；各看各的：币种、汇率、时间范围。</p>';
+    if(sp.role!=="owner")h+='<p class="led-note">银行流水由账本的所有者那边同步，你这边点 🔄 同步拉的是共享账本里最新的。'+
+      '要退出共享，请所有者在名单上点「停止共享」。</p>';
+    h+='<div id="msp-list">'+meowlyMembersBox(sp,MEOWLY_LEDGER_OPT,"读取中…")+'</div><div class="led-msg" id="msp-msg"></div>';
+    h+='<h3 class="led-hh">历史记录 <button class="btn" type="button" data-msp="hist">'+(meowlyHistOpen?"刷新":"看看谁做了啥")+'</button></h3>';
+    if(meowlyHistOpen)h+=(meowlyHist&&meowlyHist.space===sp.id)?meowlyHistHtml(meowlyHist.entries,meowlyNames(sp.id)):'<div class="led-empty">读取中…</div>';
+    return h+'</div>';}
+  function meowlyLedgerRedraw(keep){
+    if(!mnRulesWin||mnWinBtn!=="mn-share")return;
+    var b=document.getElementById("wbtool-body");if(!b)return;
+    var draw=function(){b.innerHTML=meowlyLedgerHtml();};
+    if(keep===true)meowlyKeepForm(b,draw);else draw();}
+  function meowlyLedgerOpen(){
+    meowlyHistOpen=false;meowlyHist=null;
+    mnOpenWin("共享账本",meowlyLedgerHtml,"mn-share");
+    var sp=meowlyMySpace("ledger");
+    if(sp&&cloudSignedIn()&&meowlyApiReady())meowlyMembersLoad(sp).then(function(){meowlyLedgerRedraw(true);});}
+  // 记账页「👥 共享」按钮和窗口里的按钮（legacy 走 ledger 块的 ledBind）
+  function meowlyLedgerBind(){
+    var wb=document.getElementById("wbtool-body");
+    if(wb)wb.addEventListener("click",function(e){
+      var b=e.target&&e.target.closest?e.target.closest("[data-msp]"):null;
+      if(!b||!mnRulesWin||mnWinBtn!=="mn-share")return;
+      e.preventDefault();
+      var sp=meowlyMySpace("ledger");if(sp)meowlySpaceAct(b.getAttribute("data-msp"),b,sp,"editor",meowlyLedgerRedraw);});
+    var sb=document.getElementById("mn-share");
+    if(sb)sb.addEventListener("click",function(){
+      if(mnRulesWin&&mnWinBtn==="mn-share"){wbtClose();return;}
+      if(mnRulesWin)wbtClose();
+      meowlyLedgerOpen();});}
+  // 名单上的按钮：inv 加人（角色 addRole）、rm 停止共享（先确认）、revoke 撤回邀请、hist 看历史。
+  // 成功后 redraw()；失败把原因（中文）按文字写进这块的 #msp-msg。请求还没回来时这颗按钮再点不起作用
+  function meowlySpaceAct(act,el,space,addRole,redraw){
+    if(!meowlyApiReady()||!el||el.disabled)return Promise.resolve();
+    var box=el.closest?el.closest("[data-mspbox]"):null,kind=box?box.getAttribute("data-mspbox"):"";
+    var say=function(t,err){
+      var b=(box&&document.body.contains(box))?box:(kind?document.querySelector('[data-mspbox="'+kind+'"]'):null);   // 重画过就找新的那块
+      var m=b&&b.querySelector("#msp-msg");if(m){m.textContent=t||"";m.className="led-msg"+(err?" err":"");}};
+    var fail=function(r){say("没成功："+meowlyFailText(r),true);};
+    var api=meowlyApi().spaces,nm=meowlyNames(space.id);
+    // 服务器答应了：先把本机这份名单改掉（patch 返回新的一份），再去读新的；读不到也不会画回旧的，并说一声
+    var after=function(patch,okText){return function(r){
+      if(!(r&&r.ok)){fail(r);return;}
+      if(meowlyOwn(meowlyMembers,space.id))meowlyMembersSet(space.id,patch(meowlyMembers[space.id]));
+      return meowlyMembersLoad(space).then(function(){
+        var err=meowlyOwn(meowlyMembersErr,space.id)?meowlyMembersErr[space.id]:"";
+        redraw();say(err?okText+"，但名单没能刷新（"+err+"），过会儿再打开看看":"");});};};
+    var list=function(a){return Array.isArray(a)?a:[];};
+    var run=function(){
+      if(act==="inv"){
+        var inp=box&&box.querySelector("#msp-email"),email=String((inp&&inp.value)||"").trim().toLowerCase();
+        if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){say("邮箱格式不对：填对方登录用的 Google 邮箱",true);return null;}
+        say("加上中…");
+        return api.invite(space.id,email,addRole).then(function(r){
+          if(!(r&&r.ok&&r.data)){fail(r);return;}
+          meowlyMembersSet(space.id,r.data);say("");redraw();});}
+      if(act==="rm"){
+        var uid=el.getAttribute("data-uid")||"",who=meowlyOwn(nm,uid)?nm[uid]:"对方";
+        return ttConfirm("停止和 "+who+" 共享？对方刷新后就看不到了。",{danger:true,anchor:el}).then(function(yes){
+          if(yes)return api.removeMember(space.id,uid).then(after(function(cur){
+            return {members:list(cur.members).filter(function(m){return !m||m.userId!==uid;}),invites:list(cur.invites)};},"已停止和 "+who+" 共享"));});}
+      if(act==="revoke"){
+        var em=el.getAttribute("data-email")||"";
+        return api.revokeInvite(space.id,em).then(after(function(cur){
+          return {members:list(cur.members),invites:list(cur.invites).filter(function(v){return !v||v.email!==em;})};},"已撤回给 "+em+" 的邀请"));}
+      if(act==="hist"){
+        var hn=++meowlyHistSeq;                          // 连点「刷新」：只认最后一次
+        var no=function(why){if(hn!==meowlyHistSeq)return;meowlyHistOpen=false;redraw();say("历史读不出来："+why,true);};
+        meowlyHistOpen=true;meowlyHist=null;redraw();
+        return Promise.all([api.history(space.id,{limit:200}),meowlyOwn(meowlyMembers,space.id)?null:meowlyMembersLoad(space)]).then(function(rs){
+          var r=rs[0];
+          if(!(r&&r.ok&&r.data)){no(meowlyFailText(r));return;}
+          if(hn!==meowlyHistSeq)return;
+          meowlyHist={space:space.id,entries:r.data.entries};redraw();
+        },function(e){meowlyLog("history",e);no(meowlyFailText(e));});}
+      return null;};
+    el.disabled=true;                                  // 这一下还没回来：按钮先禁用（直接再调也不重发）
+    var free=function(){el.disabled=false;};
+    var p;try{p=run();}catch(e){p=Promise.reject(e);}
+    return Promise.resolve(p).then(free,function(e){free();meowlyLog("名单上的按钮 "+act,e);fail(e);});}
+  // 菜谱分享页顶部的卡片（替换 Supabase 分享和 SQL 两张卡片）：自己的菜谱空间和能看的人
+  function meowlyShareCardHtml(){
+    var h='<div class="sh-card" data-mspbox="recipes"><h4>把我的菜谱和点单分享出去</h4>';
+    if(!cloudSignedIn())return h+'<div class="sh-note">还没登录：去 ⚙️设置 → 👤 账号 用 Google 登录，登录后这里列出能看你菜谱的人。</div></div>';
+    var sp=meowlyMySpace("recipes");
+    h+=sp?('<div class="sh-note">你的菜谱和点单存在菜谱共享空间「'+esc(sp.name)+'」里，名单上的家人登录新网站就能看到（只能看，不能改）。</div>'+
+        '<div id="msp-list">'+meowlyMembersBox(sp,MEOWLY_SHARE_OPT,"读取名单中…")+'</div><div class="led-msg" id="msp-msg"></div>')
+      :'<div class="sh-note">还没有菜谱共享空间（导入旧数据时会自动建）。</div>';
+    return h+'<div class="sh-row" style="margin-top:10px"><button class="btn" id="sh-pull">看看别人分享了什么</button></div>'+
+      '<div class="sh-note" id="sh-status"></div></div>';}
+  // renderFoodShare 画完之后：读名单，回来只重画 #msp-list
+  function meowlyShareCardLoad(){
+    var sp=meowlyMySpace("recipes");
+    if(!sp||!cloudSignedIn()||!meowlyApiReady())return Promise.resolve();
+    return meowlyMembersLoad(sp).then(function(){meowlyShareListRedraw(true);});}
+  function meowlyShareListRedraw(keep){
+    var fb=document.getElementById("food-body"),l=fb&&fb.querySelector("#msp-list"),sp=meowlyMySpace("recipes");
+    if(!l||!sp)return;
+    var draw=function(){l.innerHTML=meowlyMembersBox(sp,MEOWLY_SHARE_OPT,"读取名单中…");};
+    if(keep===true)meowlyKeepForm(fb,draw);else draw();}
+  // #food-body 里点了名单上的按钮
+  function meowlyShareAct(el){
+    var sp=meowlyMySpace("recipes");
+    if(!sp||!el)return Promise.resolve();
+    return meowlySpaceAct(el.getAttribute("data-msp"),el,sp,"viewer",meowlyShareListRedraw);}
+  // 「看看别人分享了什么」：别人分享来的菜谱随同步进 tt_sharedin，这里马上同步一轮（非负责人等负责人的「已同步」，最多 5 秒）再重读。
+  // 这一轮真「已同步」了才打 ✓；离线、没有客户端、负责人没回应：说显示的是上次同步到的
+  function meowlyShareDown(){
+    if(!cloudSignedIn()){shStatus("要先登录",true);return Promise.resolve();}
+    shStatus("读取中…");
+    var n0=meowlyOkN;
+    return meowlyFlush().then(function(){
+      var v=load("tt_sharedin",[]),fresh=meowlyOkN>n0;sharedIn=Array.isArray(v)?v:[];
+      if(foodTab==="share")renderFood();
+      var what=sharedIn.length?("收到 "+sharedIn.length+" 份分享"):"目前没有别人分享给你";
+      shStatus(fresh?what+" ✓":what+"（这次没能同步上，显示的是上次同步到的）",!fresh);});}
+  // ---- 搬家（Task 13）：旧网站把这台设备的本机数据传给新网站（MeowlySync.move.uploadDevice），新网站恢复到这台设备 ----
+  // 卡片 #move-card 要用时才由 JS 建在账号页里（静态 HTML 里没有：旧网站账号页的版面、id 默认一点不变）。画它的地方（U12）：
+  // legacy 在本块末尾画一次（之后卡片自己管自己，搬的时候不重画），而且只在切换日 MOVE_OPEN=true 之后、或网址带 ?move=1（演练）时才画；
+  // meowly 在 meowlyUpdateUI（打开设置）里画。登录确认后 meowlyBegin 调 moveAfterLogin：有没过期的搬家码（tt_movecode，刷新过也算）
+  // 就接着等旧网站传过来；没有的话，本机还没恢复过（没有 tt_moved）就查一次有没有没恢复的包，有就挂横幅（没有的话 12 小时内不再查，tt_movechk）。
+  // tt_movecode = {issuedAt: 服务器发码的时刻（和包的 createdAt 比，都是服务器的钟）, t: 本机发码的时刻（倒计时用）}；码本身不存
+  var MOVE_RO_BANNER="已搬到新网站 meowly.goalong.nz，这里只读。还没搬家的设备：设置 → 👤 账号 → 搬家到新网站";
+  var MOVE_HOLD="有从旧网站搬过来的数据，点这里恢复到这台设备";
+  var MOVE_OPEN=false;   // 切换日（Task 19）改成 true：旧网站账号页出现「搬家到新网站」卡片。之前只有网址带 ?move=1 才出现（演练用）
+  // 搬家码 10 分钟有效；上传凭证 2 小时；等旧网站传过来时多久查一次（列表连着全部条目，别查太勤）；查过横幅、没有要恢复的，多久内不再查
+  var MOVE_CODE_MS=600000,MOVE_UPLOAD_MS=7200000,MOVE_POLL_MS=10000,MOVE_CHK_MS=12*3600000;
+  var MOVE_OLD_HTML='<div class="set-row-t" style="margin-bottom:6px">🚚 搬家到新网站</div>'+
+    '<div class="set-desc" style="margin-bottom:10px">先在新网站登录，拿到搬家码，10 分钟内填在这里。会把这台设备上的界面设置、书、录音和图片搬过去；密钥和旧的同步设置不搬。</div>'+
+    '<label for="move-code">搬家码</label><input type="text" id="move-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="新网站上显示的，比如 AB12-CD34">'+
+    '<label for="move-label" style="margin-top:10px">这台设备叫</label><input type="text" id="move-label" maxlength="80" autocomplete="off">'+
+    '<button class="btn primary" id="move-go" type="button" style="margin-top:12px">开始搬家</button>'+
+    '<div class="set-desc" id="move-msg" style="margin-top:10px"></div><div class="set-desc" id="move-skip"></div>';
+  var MOVE_NEW_HTML='<div class="set-row-t" style="margin-bottom:6px">🚚 从旧网站搬家</div>'+
+    '<div class="set-desc" style="margin-bottom:10px">每台设备各搬一次：在这台设备上点「获取搬家码」，再在这台设备上打开旧网站（kathychen47.github.io）→ 设置 → 👤 账号 → 搬家到新网站，10 分钟内填进去。传完回到这里点「恢复到这台设备」。</div>'+
+    '<button class="btn primary" id="move-new-code" type="button">获取搬家码</button>'+
+    '<div class="set-desc" id="move-code-box" style="margin-top:10px"></div><div id="move-incoming"></div><div class="set-desc" id="move-msg"></div>'+
+    '<div class="set-row-t" style="margin:14px 0 6px">已搬家的设备</div><div id="move-list"><div class="set-desc">读取中…</div></div>';
+  var moveBusy=false,movePollT=null,moveTickT=null,moveShown="",moveIssued=null,movePollHid=false,moveVisOn=false;
+  function moveMod(){var m=window.MeowlySync&&window.MeowlySync.move;return (m&&typeof m==="object")?m:null;}
+  function moveApi(){if(!meowlyApiReady())return null;var a=meowlyApi();return (a&&a.move)||null;}
+  function moveIdb(){try{return window.indexedDB||null;}catch(e){return null;}}   // 有的浏览器禁了站点存储时一碰就抛
+  function moveSay(t,err){var m=document.getElementById("move-msg");if(m){m.textContent=t||"";m.style.color=err?"var(--danger)":"";}}
+  // 卡片要用时才建，放在「登录的设备」前面（还没有那张卡片时加在账号页最后）
+  function moveCardEl(make){
+    var el=document.getElementById("move-card");
+    if(el||!make)return el;
+    var pane=document.querySelector('.set-pane[data-pane="account"]');if(!pane)return null;
+    el=document.createElement("div");el.className="set-item";el.id="move-card";
+    var sess=document.getElementById("sess-card");
+    pane.insertBefore(el,sess&&sess.parentNode===pane?sess:null);
+    return el;}
+  // 旧网站上的卡片：切换日（MOVE_OPEN）之前只在网址带 ?move=1 时出现——还用不了的按钮不让她看见
+  function moveLegacyOpen(){
+    if(MOVE_OPEN)return true;
+    try{return new URLSearchParams(location.search).get("move")==="1";}catch(e){return false;}}
+  function moveCardRender(){
+    if(SYNC_KIND==="legacy"){if(moveLegacyOpen())moveLegacyRender(moveCardEl(true));return Promise.resolve();}
+    return moveNewRender();}
+  // 整个横幅就是一颗按钮：点了打开设置 → 账号 → 搬家卡片
+  function moveBannerHtml(t){return '<button type="button" data-move-open>'+esc(t)+'</button>';}
+  function moveOpenCard(){
+    if(SYNC_KIND==="meowly"&&syncBannerKind==="move")syncBanner("");   // 旧网站的「这里只读」一直留着
+    var sb=document.getElementById("settings-btn");if(sb)sb.click();
+    var nav=document.querySelector('.set-nav-i[data-pane="account"]');if(nav)nav.click();
+    var el=document.getElementById("move-card");
+    if(el&&el.scrollIntoView)setTimeout(function(){try{el.scrollIntoView({block:"center",behavior:"smooth"});}catch(e){meowlyLog("scrollIntoView",e);}},60);}
+  // ---- 旧网站：填码、开始搬家 ----
+  function moveLegacyRender(el){
+    if(!el)return;
+    if(LEGACY_READONLY)syncBanner(moveBannerHtml(MOVE_RO_BANNER),"move");
+    if(el.querySelector("#move-go"))return;           // 画过了：正在搬、搬完的结果都留着
+    el.innerHTML=MOVE_OLD_HTML;el.hidden=false;
+    document.getElementById("move-label").value=meowlyDeviceName(navigator.userAgent);
+    document.getElementById("move-go").onclick=moveGo;}
+  // 跳过的、没搬的，一行一句（纯函数）。r = uploadDevice 的结果
+  function moveSkipLines(r){
+    var out=[];
+    ((r&&Array.isArray(r.skipped))?r.skipped:[]).forEach(function(s){
+      if(!s||typeof s!=="object")return;
+      var w=String(s.what||"一条记录");
+      if(s.reason==="too_large")out.push((s.name?"《"+s.name+"》":w)+"太大（超过 95 MB），请在新网站重新导入");
+      else if(s.reason==="invalid_data")out.push(w+"里有存不下的字符，没搬");
+      else out.push(w+"读不出来或传不上去，没搬");});
+    ((r&&Array.isArray(r.dropped))?r.dropped:[]).forEach(function(k){out.push("没搬："+k);});
+    return out;}
+  function moveSkipShow(r){
+    var box=document.getElementById("move-skip");if(!box)return;
+    box.innerHTML="";
+    moveSkipLines(r).forEach(function(t){var d=document.createElement("div");d.textContent=t;box.appendChild(d);});}
+  function moveGo(){
+    if(moveBusy)return Promise.resolve();
+    var m=moveMod(),go=document.getElementById("move-go"),ci=document.getElementById("move-code"),li=document.getElementById("move-label");
+    var code=String((ci&&ci.value)||"").trim(),label=String((li&&li.value)||"").trim()||meowlyDeviceName(navigator.userAgent);
+    if(!m||typeof m.uploadDevice!=="function"){moveSay("搬家模块没加载，刷新页面再试",true);return Promise.resolve();}
+    if(!code){moveSay("先填新网站上拿到的搬家码",true);return Promise.resolve();}
+    moveBusy=true;if(go)go.disabled=true;
+    moveSkipShow(null);moveSay("正在打包这台设备上的设置…");
+    var p;
+    try{p=m.uploadDevice({code:code,deviceLabel:label,ls:LS,idb:moveIdb(),
+      onProgress:function(d,t,what){moveSay("正在上传 "+d+"/"+t+"："+what+" …");}});}
+    catch(e){p=Promise.reject(e);}
+    return Promise.resolve(p).then(function(r){moveSay("搬家完成 ✓ 回到新网站，点「恢复到这台设备」");moveSkipShow(r);},
+      function(e){meowlyLog("搬家",e);moveSay("搬家没成功："+String((e&&e.message)||e),true);})
+    .then(function(){moveBusy=false;if(go)go.disabled=false;});}
+  // ---- 新网站：发码、等旧网站传过来、恢复、已搬家的设备 ----
+  function moveOn(){return SYNC_KIND==="meowly"&&!!moveMod()&&!!moveApi()&&cloudSignedIn()&&!meowlyReadOnly;}
+  function moveNewRender(){
+    var on=moveOn(),el=moveCardEl(on);
+    if(!el)return Promise.resolve();
+    if(!on){el.hidden=true;el.innerHTML="";return Promise.resolve();}
+    el.hidden=false;
+    if(!el.querySelector("#move-new-code")){el.innerHTML=MOVE_NEW_HTML;el.onclick=moveNewClick;}
+    if(moveLoadIssued()&&movePollT===null&&moveTickT===null)movePollStart();   // 刷新过：接着等
+    else moveCodeDraw();
+    return moveListLoad();}
+  function moveNewClick(e){
+    var t=e&&e.target&&e.target.closest?e.target:null;if(!t)return;
+    var b=t.closest("#move-new-code");if(b){moveNewCode(b);return;}
+    var r=t.closest("[data-move-restore]");if(r)moveRestore(r.getAttribute("data-move-restore"));}
+  function moveLoadIssued(){
+    if(moveIssued)return moveIssued;
+    var v=null;try{v=JSON.parse(LS.getItem("tt_movecode")||"null");}catch(e){}
+    if(v&&typeof v==="object"&&typeof v.issuedAt==="string"&&!isNaN(Date.parse(v.issuedAt))&&+v.t>0)moveIssued={issuedAt:v.issuedAt,t:+v.t};
+    return moveIssued;}
+  function moveForget(){moveStopPoll();moveIssued=null;moveShown="";meowlyPut("tt_movecode",null);}
+  function moveCodeDraw(){
+    var box=document.getElementById("move-code-box"),mc=moveIssued;if(!box)return;
+    var left=mc?mc.t+MOVE_CODE_MS-Date.now():0;
+    if(!mc||left<=0){if(mc||!/过期/.test(box.textContent))box.textContent="";return;}
+    var s=Math.ceil(left/1000),cd=Math.floor(s/60)+":"+(s%60<10?"0":"")+(s%60);
+    box.textContent=moveShown?("搬家码："+moveShown+"（还剩 "+cd+"）—— 在这台设备的旧网站上填它"):("等旧网站传过来…（搬家码还剩 "+cd+" 有效）");}
+  function moveNewCode(btn){
+    var api=moveApi(),m=moveMod();if(!api||!m||!btn||btn.disabled||moveBusy)return Promise.resolve();
+    btn.disabled=true;moveSay("");
+    return Promise.resolve().then(function(){return api.createCode();}).then(function(r){
+      btn.disabled=false;
+      if(!(r&&r.ok&&r.data)){moveSay("没拿到搬家码："+meowlyFailText(r),true);return;}
+      var now=Date.now(),exp=Date.parse(r.data.expiresAt);
+      moveIssued={issuedAt:new Date(isNaN(exp)?now:exp-MOVE_CODE_MS).toISOString(),t:now};
+      meowlyPut("tt_movecode",moveIssued);
+      meowlyPut("tt_movechk",null);                    // 要搬了：横幅检查不再用「没有要恢复的」那次记录
+      moveShown=m.moveCodeLabel(String(r.data.code),location.hostname);   // staging 前面加 S-：旧网站据此传到 staging
+      var inc=document.getElementById("move-incoming");if(inc)inc.innerHTML="";
+      return movePollStart();
+    },function(e){btn.disabled=false;meowlyLog("搬家码",e);moveSay("没拿到搬家码："+meowlyFailText(e),true);});}
+  function moveStopPoll(){
+    if(movePollT!==null)clearTimeout(movePollT);
+    if(moveTickT!==null)clearTimeout(moveTickT);
+    movePollT=null;moveTickT=null;movePollHid=false;}
+  function moveTick(){
+    moveTickT=null;moveCodeDraw();
+    if(moveIssued&&moveIssued.t+MOVE_CODE_MS>Date.now())moveTickT=setTimeout(moveTick,1000);}
+  function movePollStart(){moveStopPoll();moveTick();return movePollOnce();}
+  function movePollPause(){
+    movePollHid=true;
+    if(moveVisOn)return;
+    moveVisOn=true;                                    // 要用时才挂（旧网站从不走到这里）
+    document.addEventListener("visibilitychange",function(){
+      if(document.hidden||!movePollHid)return;
+      movePollHid=false;
+      if(movePollT===null)movePollOnce();});}
+  function moveIncoming(html){var inc=document.getElementById("move-incoming");if(inc)inc.innerHTML=html;}
+  // 查一次：发码之后建的包里，传完了、还没恢复的 → 收到了；还在传（2 小时上传窗口内）→ 接着等，不受 10 分钟限制
+  // 标签页在后台（document.hidden）时不查：停下，回到前台（visibilitychange）马上接着查
+  function movePollOnce(){
+    if(movePollT!==null){clearTimeout(movePollT);movePollT=null;}
+    var mc=moveLoadIssued(),api=moveApi();
+    if(!mc||!api)return Promise.resolve();
+    if(document.hidden){movePollPause();return Promise.resolve();}
+    var since=Date.parse(mc.issuedAt);
+    return Promise.resolve().then(function(){return api.bundles();}).then(null,function(e){meowlyLog("搬家：查包",e);return null;}).then(function(r){
+      if(moveIssued!==mc)return;                      // 这期间收到了 / 换了新码
+      var list=(r&&r.ok&&r.data&&Array.isArray(r.data.bundles))?r.data.bundles:null;
+      if(list&&document.getElementById("move-list"))moveListDraw(list);
+      var mine=(list||[]).filter(function(b){return !!b&&typeof b==="object"&&Date.parse(b.createdAt)>=since&&!b.restoredAt;});
+      var done=mine.filter(function(b){return !!b.completedAt;})[0];
+      if(done){moveGot(done);return;}
+      var gone=(list||[]).filter(function(b){return !!b&&typeof b==="object"&&Date.parse(b.createdAt)>=since&&!!b.restoredAt;})[0];
+      if(gone){moveForget();moveIncoming("");return;}   // 发码之后传来的已经恢复过了（别的标签页、别的设备）：不用再等
+      var live=mine.filter(function(b){return Date.parse(b.createdAt)+MOVE_UPLOAD_MS>Date.now();})[0];
+      if(live)moveIncoming('<div class="set-desc">'+esc("正在接收「"+String(live.deviceLabel||"")+"」的数据…（已收到 "+(Array.isArray(live.entries)?live.entries.length:0)+" 条）")+'</div>');
+      if(!live&&mc.t+MOVE_CODE_MS<=Date.now()){moveForget();var box=document.getElementById("move-code-box");if(box)box.textContent="搬家码过期了：要搬的话再点「获取搬家码」";return;}
+      movePollT=setTimeout(movePollOnce,MOVE_POLL_MS);});}
+  function moveGot(b){
+    moveForget();moveCodeDraw();
+    moveIncoming('<div class="sess-row"><div class="sess-t">'+esc("收到「"+String(b.deviceLabel||"")+"」的数据")+'</div>'+
+      '<button class="btn primary" type="button" data-move-restore="'+esc(String(b.id))+'">恢复到这台设备</button></div>');
+    if(!syncBannerKind)syncBanner(moveBannerHtml(MOVE_HOLD),"move");}   // 设置没打开也看得到
+  // 已搬家的设备（纯函数）。list = GET /api/move/bundle 的 bundles：设备名 · 时间 · 已恢复 / 未恢复（带恢复按钮）/ 正在上传 / 没传完
+  function moveListHtml(list){
+    var rows=(Array.isArray(list)?list:[]).filter(function(b){return !!b&&typeof b==="object"&&typeof b.id==="string";}).map(function(b){
+      var st,btn="";
+      if(b.restoredAt)st="已恢复";
+      else if(b.completedAt){st="未恢复";btn='<button class="btn" type="button" data-move-restore="'+esc(b.id)+'">恢复到这台设备</button>';}
+      else st=(Date.parse(b.createdAt)+MOVE_UPLOAD_MS>Date.now())?"正在上传":"没传完（在旧网站重新搬一次）";
+      return '<div class="sess-row"><div class="sess-t">'+esc(String(b.deviceLabel||""))+" · "+esc(meowlyWhen(b.completedAt||b.createdAt))+" · "+st+"</div>"+btn+"</div>";}).join("");
+    return rows||'<div class="set-desc">还没有从旧网站搬过来的设备</div>';}
+  function moveDisable(on){[].forEach.call(document.querySelectorAll("#move-card [data-move-restore]"),function(b){b.disabled=!!on;});}
+  function moveListDraw(list){var l=document.getElementById("move-list");if(l)l.innerHTML=moveListHtml(list);if(moveBusy)moveDisable(true);}
+  function moveListMsg(t){var l=document.getElementById("move-list");if(!l)return;l.innerHTML="";var d=document.createElement("div");d.className="set-desc";d.textContent=t;l.appendChild(d);}
+  function moveListLoad(){
+    var api=moveApi();if(!api)return Promise.resolve();
+    return Promise.resolve().then(function(){return api.bundles();}).then(function(r){
+      if(r&&r.ok&&r.data&&Array.isArray(r.data.bundles)){moveListDraw(r.data.bundles);return;}
+      moveListMsg("读不到已搬家的设备："+meowlyFailText(r));
+    },function(e){meowlyLog("搬家：读列表",e);moveListMsg("读不到已搬家的设备："+meowlyFailText(e));});}
+  // 恢复前后各数一遍本机的书和录音：多出来的就是恢复进来的，记成现在这个账号的（localForeign 不再按 id 里的时间把它们认成
+  // 换账号前那个账号的）。哪一遍没数清就不记 —— 宁可漏记，也不把别的账号留在本机的书认成自己的
+  function moveOwnRestored(pre){
+    var owner=meowlyDataOwner();
+    if(!pre||!pre.ok||!owner)return Promise.resolve();
+    return meowlyLocalIds().then(function(post){
+      if(!post.ok)return;
+      var add={books:post.books.filter(function(s){return pre.books.indexOf(s)<0;}),recs:post.recs.filter(function(s){return pre.recs.indexOf(s)<0;})};
+      if(!add.books.length&&!add.recs.length)return;
+      if(!meowlyPut("tt_localforeign",meowlyForeignOwn(add,owner)))meowlyLog("记下恢复进来的书和录音",new Error("存不下"));
+    }).then(null,function(e){meowlyLog("记下恢复进来的书和录音",e);});}   // 记不下不影响恢复本身
+  // 恢复：只写这台设备本地的（restoreBundle 不碰云同步键、不覆盖已有的书和录音），完了整页重新载入，内存从盘上重读
+  function moveRestore(id){
+    var m=moveMod(),pre=null;
+    if(moveBusy||!m||!id||!meowlyApiReady())return Promise.resolve();
+    moveBusy=true;moveDisable(true);moveSay("正在恢复…");
+    return meowlyLocalIds().then(function(ids){
+      pre=ids;
+      return m.restoreBundle({api:meowlyApi(),bundleId:id,ls:LS,idb:moveIdb(),onProgress:function(d,t){moveSay("正在恢复 "+d+"/"+t+" …");}});
+    }).then(function(r){return moveOwnRestored(pre).then(function(){return r;});},
+      function(e){return moveOwnRestored(pre).then(function(){throw e;});})   // 中途出错：已经写进去的也记下
+    .then(function(r){
+      if(syncBannerKind==="move")syncBanner("");
+      var failed=(r&&+r.failed)||0;
+      if(!failed){moveSay("恢复好了 ✓ 马上重新载入页面");location.reload();return;}
+      moveSay("恢复好了，但有 "+failed+" 条没恢复成功");
+      return ttAlert("恢复好了，但有 "+failed+" 条没恢复成功（服务器上没了、内容不对，或者这台设备存满了）。以后再点一次「恢复到这台设备」，只会补没恢复的那些。")
+        .then(function(){location.reload();});
+    },function(e){
+      meowlyLog("恢复",e);moveBusy=false;moveDisable(false);
+      moveSay("恢复没成功："+String((e&&e.message)||e),true);});}
+  // 本机还没恢复过（没有 tt_moved），而服务器上有传完、没恢复的包 → 横幅（不盖掉离线 / 登录过期的横幅）。
+  // 查过、一个要恢复的都没有：记下时刻（tt_movechk），MOVE_CHK_MS 内不再查——包的列表连着全部条目，每次打开都拉一遍太费流量
+  function moveBannerCheck(){
+    var api=moveApi(),moved=null,chk=null;
+    if(SYNC_KIND!=="meowly"||!api||!moveMod()||!cloudSignedIn())return Promise.resolve();
+    try{moved=LS.getItem("tt_moved");chk=JSON.parse(LS.getItem("tt_movechk")||"null");}catch(e){}
+    if(moved)return Promise.resolve();
+    if(chk&&typeof chk==="object"&&+chk.at>0&&Date.now()-chk.at<MOVE_CHK_MS)return Promise.resolve();
+    return Promise.resolve().then(function(){return api.bundles();}).then(function(r){
+      if(!(r&&r.ok&&r.data&&Array.isArray(r.data.bundles)))return;   // 没查成：下次打开再查
+      if(r.data.bundles.some(function(b){return !!b&&!!b.completedAt&&!b.restoredAt;})){
+        if(!syncBannerKind)syncBanner(moveBannerHtml(MOVE_HOLD),"move");
+        return;}
+      meowlyPut("tt_movechk",{at:Date.now()});
+    },function(e){meowlyLog("搬家横幅",e);});}
+  function moveAfterLogin(){return moveLoadIssued()?movePollStart():moveBannerCheck();}
+  // ---- 启动 ----
+  // 这页要离开（换了账号）：停同步、不再重读内存，整页重新载入
+  function meowlyLeave(){
+    meowlyLeaving=true;meowlyReadOnly=true;
+    if(meowlyClient)try{meowlyClient.stop();}catch(e){meowlyLog("stop",e);}
+    location.reload();}
+  // 别的标签页改了云同步键：下一拍就把内存跟盘对齐（旧驱动等 400 毫秒；新驱动尽量缩短「旧内存被存回去」的窗口）。
+  // 一阵连着来的（别的标签页一次写好几个键）攒成一拍只重读一次（一次 10–35 ms）。
+  // 还在等 /api/me 的页面先记下（还不知道是不是换了账号，这时重读会把旧内存里的设置存回去），启动完再补一次
+  function meowlyXtab(){
+    if(meowlyLeaving)return;
+    if(!meowlyBooted){meowlyXtabLater=true;return;}
+    if(meowlyXtabT===null)meowlyXtabT=setTimeout(meowlyXtabRun,0);}
+  function meowlyXtabRun(){
+    meowlyXtabT=null;
+    if(meowlyLeaving)return;
+    try{meowlyReload();}catch(e){meowlyLog("reloadAllFromStorage",e);}}
+  function meowlyOnStorage(e){
+    if(!e||!e.key)return;
+    if(e.key==="tt_switching"){                        // 别的标签页开始换账号：马上停同步、只读，等它换完
+      if(e.newValue&&!meowlySwitchingHere)meowlyFreeze(MEOWLY_FROZEN_OTHER);
+      return;}
+    if(e.key==="tt_syncme"){
+      if(!e.newValue){meowlySignedOutElsewhere();return;}   // 别的标签页退出登录：停同步，不刷新
+      var v=null;try{v=JSON.parse(e.newValue);}catch(_e){}
+      var nid=(v&&typeof v.id==="string")?v.id:"";
+      if(!nid)return;
+      if(meowlyLeaving){if(!meowlySwitchingHere)meowlyLeave();return;}   // 冻住等着的页面：换完了，重新载入
+      if(meowlyBooted&&nid!==((meowlyMe&&meowlyMe.id)||""))meowlyLeave();   // 还在等 /api/me 的：结果回来自己会对上
+      return;}
+    if(meowlyLeaving)return;
+    if(e.key==="tt_sharedin"||e.key==="tt_syncspaces")meowlySharedChanged(e.key==="tt_syncspaces");}
+  // 网址里一次性的结果参数：取出来，再从网址里去掉（别的参数和 # 留着）。一个都没有就什么都不动
+  function meowlyUrlTake(names){
+    var q=null,out={},hit=false;try{q=new URLSearchParams(location.search);}catch(e){return out;}
+    names.forEach(function(n){if(q.has(n)){out[n]=q.get(n);q.delete(n);hit=true;}});
+    if(!hit)return out;
+    var rest=q.toString();
+    try{history.replaceState(history.state,"",location.pathname+(rest?"?"+rest:"")+location.hash);}catch(e){meowlyLog("replaceState",e);}
+    return out;}
+  // 登录回来的结果（服务器重定向到 /?login=denied|error|cancelled）：说一句，再把参数从网址里去掉
+  function meowlyLoginNote(){
+    var v=meowlyUrlTake(["login"]).login;
+    if(typeof v==="string"&&Object.prototype.hasOwnProperty.call(MEOWLY_LOGIN_NOTES,v))ttAlert(MEOWLY_LOGIN_NOTES[v]);}
+  // 连日历回来的结果（服务器重定向到 <returnTo>?gcal=connected 或 /?gcal=error&reason=…，C19）：
+  // connected 先记下，等 /api/me 确认登录后马上要一次 token（顺带记下服务器上有授权）；error 说原因
+  function meowlyGcalNote(){
+    var q=null;try{q=new URLSearchParams(location.search);}catch(e){return;}
+    if(!q.has("gcal"))return;
+    var p=meowlyUrlTake(["gcal","reason"]),why=typeof p.reason==="string"?p.reason:"";
+    if(p.gcal==="connected"){meowlyGcalBack=true;return;}
+    ttAlert("连接 Google 日历没成功："+(Object.prototype.hasOwnProperty.call(MEOWLY_GCAL_WHY,why)?MEOWLY_GCAL_WHY[why]+"。":"")+
+      "请再试一次（设置 → 📅 Google 日历 → 连接 Google Calendar）");}
+  function meowlyStartClient(mode){
+    if(meowlyClient)return;
+    var cl;
+    try{cl=window.MeowlySync.createMeowlySync({host:meowlyHost,apiBase:"",deviceName:meowlyDeviceName(navigator.userAgent),firstSyncMode:mode});}
+    catch(e){meowlyLog("createMeowlySync",e);meowlyStatus("同步没能启动："+String(e&&e.message||e),true);return;}
+    meowlyClient=cl;
+    Promise.resolve().then(function(){return cl.start();}).then(null,function(e){
+      meowlyLog("start",e);meowlyStatus("同步没能启动："+String(e&&e.message||e),true);});}
+  // 本机的书（ttbooks）和录音（ttrec 的 audio）有哪些 id。读不出来就当没有（localForeign 还有按时间认的那一层），ok=false
+  function meowlyLocalIds(){
+    var out={books:[],recs:[],ok:true},bad=function(what){return function(e){out.ok=false;meowlyLog(what,e);};};
+    if(!window.indexedDB)return Promise.resolve(out);
+    var bk=Promise.resolve().then(function(){return bAll();}).then(function(all){(all||[]).forEach(function(b){if(b&&b.id)out.books.push(String(b.id));});},
+      bad("读本机的书"));
+    var rc=Promise.resolve().then(function(){return recDB();}).then(function(db){return new Promise(function(res){
+      try{var rq=db.transaction("audio","readonly").objectStore("audio").openCursor();
+        rq.onsuccess=function(){var c=rq.result;if(c){out.recs.push(String(c.key));c.continue();}else res();};
+        rq.onerror=function(){out.ok=false;res();};}catch(e){bad("读本机的录音")(e);res();}});},
+      bad("读本机的录音"));
+    return Promise.all([bk,rc]).then(function(){return out;});}
+  // 换账号（prev → to，时刻 now）：本机现有、还没点名的书和录音，按创建时间认得出是更早哪一段的就记那段的，认不出的记 prev 的；
+  // 再加一段 {owner:prev,before:now}。prev 已经是 to（上次换到一半，这一步做过了）就原样返回
+  function meowlyForeignMerge(ids,prev,to,now){
+    var f=meowlyForeignRead()||{eras:[],who:Object.create(null)};
+    if(prev&&prev===to)return {v:2,eras:f.eras,who:f.who};
+    var adds=[];
+    ["books","recs"].forEach(function(kind){((ids&&ids[kind])||[]).forEach(function(id){
+      var s=String(id),o=meowlyListed(f.who,kind,s);
+      if(o===null){o=meowlyEraOwner(f.eras,kind,s);adds.push([kind,s,o===null?String(prev||""):o]);}});});
+    return {v:2,eras:f.eras.concat([{owner:String(prev||""),before:now}]),who:meowlyWhoWith(f.who,adds)};}
+  // 搬家恢复进来的书和录音（ids）记成 owner 自己的：不然 id 里的时间早于换账号那一刻，会被认成上一个账号的
+  function meowlyForeignOwn(ids,owner){
+    var f=meowlyForeignRead()||{eras:[],who:Object.create(null)},adds=[];
+    ["books","recs"].forEach(function(kind){(ids[kind]||[]).forEach(function(id){adds.push([kind,String(id),owner]);});});
+    return {v:2,eras:f.eras,who:meowlyWhoWith(f.who,adds)};}
+  function meowlyDropKeys(){
+    var ks=CLOUD_KEYS.concat(MEOWLY_DROP_KEYS);
+    for(var i=0;i<LS.length;i++){var k=LS.key(i);if(/^tt_(gcal|grt_)/.test(k||""))ks.push(k);}
+    ks.forEach(function(k){LS.removeItem(k);});}
+  // 换账号（C10、I4，Task 11 两轮修正）。顺序：标记 → 停一下（别的标签页停同步、扩展交出生词）→ 删同步库 → 删上一个账号的键
+  // （腾出地方）→ tt_localforeign → tt_syncme → tt_syncacct（replace）→ 删标记 → 整页重新载入。这页自己从不启动客户端。
+  // 连标记都写不进：什么都没动，说清楚（她得先腾地方）。之后哪一步失败：这页冻住（只读），标记留着 ——
+  // 离线打开不启动客户端，联网打开接着换完（每一步都可以重做）。
+  function meowlySwitchAccount(mine,prev){
+    if(!meowlyPut("tt_switching",{to:mine.id,t:Date.now()})){
+      meowlyStatus("换账号没开始：浏览器的存储满了。先删掉一些东西（比如导出后清掉旧的记账数据），再刷新页面",true);
+      meowlyAccountUI();return;}
+    meowlySwitchingHere=true;meowlyLeaving=true;meowlyReadOnly=true;   // 这页内存里是上一个账号的数据：不重读、不写盘
+    meowlyStatus("换了账号：正在清掉上一个账号留在这台设备上的数据…",false);
+    try{extReady();}catch(e){meowlyLog("extReady",e);}
+    var must=function(ok,why){if(!ok)throw new Error(why);};
+    new Promise(function(r){setTimeout(r,MEOWLY_SWITCH_PAUSE_MS);}).then(function(){
+      if(window.indexedDB)return window.MeowlySync.resetSyncStore();
+    }).then(meowlyLocalIds).then(function(ids){
+      var lf=meowlyForeignMerge(ids,prev,mine.id,Date.now());
+      meowlyDropKeys();
+      must(meowlyPut("tt_localforeign",lf),"记不下本机的书和录音属于谁");
+      must(meowlyPut("tt_syncme",mine),"记不下新账号");     // 冻住等着的标签页看到换了人就重新载入
+      must(meowlyPut("tt_syncacct",{id:mine.id,replace:1}),"记不下新账号");
+      meowlyPut("tt_switching",null);
+      location.reload();
+    }).then(null,function(e){
+      meowlyLog("换账号",e);
+      meowlySwitchingHere=false;
+      meowlyFreeze("换账号没做完："+String(e&&e.message||e)+"。这页先停下（改动不会保存），联网时刷新页面会接着换完");
+      meowlyAccountUI();});}
+  function meowlyBegin(me){
+    var mine={id:me.id,email:me.email,name:me.name};
+    var a=meowlyCached("tt_syncacct"),old=meowlyCached("tt_syncme"),prev=(a&&a.id)||(old&&old.id)||"";
+    if(meowlySwitchMark()||(prev&&prev!==mine.id)){meowlySwitchAccount(mine,prev);return;}   // 上次没换完的：是谁登录就换成谁
+    // 这页打开时本机还是别的账号的数据，而别的标签页刚换完：这页内存是旧的，重新载入
+    if(meowlyAcctAtLoad&&meowlyAcctAtLoad!==mine.id){meowlyLeave();return;}
+    meowlyMe=mine;
+    meowlyAccountUI();
+    meowlyPut("tt_syncme",mine);
+    if(!a||a.id!==mine.id)meowlyPut("tt_syncacct",{id:mine.id});
+    moveAfterLogin();
+    meowlyStartClient(a&&a.replace&&a.id===mine.id?"replace":"merge");
+    meowlyGcalResume();}
+  function meowlyBootWith(r){
+    if(r&&r.ok&&r.data){meowlyBegin(r.data);return;}
+    var cached=meowlyCached("tt_syncme");
+    if(r&&r.kind==="auth"){                           // 没登录 / 登录过期：不弹窗，账号页显示未登录
+      meowlyPut("tt_syncme",null);meowlyMe=null;sbSettled=true;
+      meowlyStatus("还没登录：点「用 Google 登录」开始多设备同步",false);
+      if(cached)syncBanner(esc("登录已过期 —— ")+'<button type="button" data-relogin>点这里重新登录</button>',"auth");
+      if(meowlySwitchMark())meowlyFreeze("上次换账号没做完：登录后会接着换完（这页先只读）");
+      meowlyAccountUI();return;}
+    // 离线（或服务器暂时不对）：绝不要求登录。认得这台设备上次是谁就照常离线启动，客户端自己重试
+    var off=!r||r.kind==="offline";
+    if(off)syncBanner(esc(MEOWLY_OFFLINE),"offline");
+    meowlyStatus(off?MEOWLY_OFFLINE:("同步出错："+((r&&r.message)||"")),!off);
+    var a=meowlyCached("tt_syncacct");
+    // 换账号没换完（有标记；或旧版本中途留下的「身份和数据主人对不上」）：不知道现在是谁、本机删到哪了 —— 不启动客户端
+    if(meowlySwitchMark()||(cached&&a&&a.id!==cached.id)){
+      sbSettled=true;meowlyFreeze("上次换账号没做完：联网后再打开这页，会接着换完（这页先只读）");
+      meowlyAccountUI();return;}
+    if(cached){
+      meowlyMe=cached;
+      meowlyStartClient(a&&a.replace?"replace":"merge");
+      meowlyGcalUI();}                                 // 日历设置页跟着显示已登录（离线不去要 token）
+    else sbSettled=true;
+    meowlyAccountUI();}
+  function meowlyBoot(r){
+    meowlyBooted=true;
+    meowlyBootWith(r);
+    if(meowlyXtabLater&&!meowlyLeaving){meowlyXtabLater=false;meowlyXtabRun();}}   // 启动时只这一次：当场补
+  function meowlyStart(){
+    try{if(navigator.serviceWorker&&navigator.serviceWorker.register)navigator.serviceWorker.register("/sw.js",{scope:"/"}).then(null,function(){});}
+    catch(e){}                                         // 注册失败不影响页面：离线打开靠浏览器缓存，同步照常
+    var a0=meowlyCached("tt_syncacct"),m0=meowlyCached("tt_syncme");
+    meowlyAcctAtLoad=(a0&&a0.id)||(m0&&m0.id)||"";    // 这页内存里的数据属于谁（和上面那些 load() 是同一刻读的）
+    window.addEventListener("storage",meowlyOnStorage);
+    meowlyStatusText="连接中…";
+    meowlyLoginNote();
+    meowlyGcalNote();
+    meowlyAccountUI();
+    if(!window.MeowlySync||typeof window.MeowlySync.createMeowlySync!=="function"){
+      meowlyStatus("同步模块没加载，先用本机数据",true);sbSettled=true;meowlyBooted=true;return;}
+    meowlyApi().me().then(meowlyBoot,function(e){meowlyLog("/api/me",e);meowlyBoot(null);});}
+  if(!SOLO&&SYNC_KIND==="legacy")try{moveCardRender();}catch(e){meowlyLog("搬家卡片",e);}   // 旧网站账号页的「搬家到新网站」卡片（之后卡片自己管自己）；出错也不拦着页面后面的代码
+  if(!SOLO&&SYNC_KIND==="meowly")meowlyStart();
   // ==== syncdrv:end ====
 
-  // ---------- AI assistant (Gemini · 每人用自己的 key) ----------
+  // ---------- AI assistant (旧网站：Gemini · 每人用自己的 key / 本机 Ollama；新网站：Meowly 服务器) ----------
+  // ==== ai-provider:begin ====
+  // AI 走哪儿。新网站（meowly 驱动）默认走 Meowly 服务器的 AI 代理（/api/ai/chat、/api/ai/translate），
+  // 不再要每人自己的 Gemini key；选了本机 Ollama 的照旧走 Ollama。旧网站（legacy 驱动）一切照旧：不是 ollama 就是 Gemini。
+  // 服务器出错回 {error:{code,message}}，message 是给人看的中文，原样带出来（显示时按文字转义）。
+  // ai_busy / rate_limited / ai_quota 都不自动重试 —— 重试只会让同一个人的请求越堆越多；翻译失败退回 Google。
+  var MEOWLY_AI_TIMEOUT_MS=100000;        // 服务器互动请求的期限是 90 秒、Cloudflare 100 秒断开；过了还没回就是卡住了
+  // 划词、查词的一句话翻译等不了那么久：查词 20 秒、边录边翻 12 秒就放弃。9 秒没回就中止（服务器见断开会退额度），
+  // 留 3 秒给 Google 兜底，调用方的时限之内一定有结果
+  var MEOWLY_TR_ONE_MS=9000;
+  var MEOWLY_CHAT_MAX=24000,MEOWLY_SYS_MAX=8000;                     // /api/ai/chat：prompt、system 的字数上限
+  var MEOWLY_TR_MAX_N=20,MEOWLY_TR_MAX_ONE=4000,MEOWLY_TR_MAX_ALL=8000;   // /api/ai/translate：条数、单条、合计
+  var MEOWLY_TR_TARGETS=["zh-CN","zh-TW","en","ja","ko","fr","de","es"];
+  var MEOWLY_AI_MSG={offline:"连不上 Meowly 服务器，检查网络后再试",timeout:"AI 太久没回应，稍后再试",
+    bad_response:"服务器回的内容不对，稍后再试",too_long:"内容太长，AI 一次处理不了",bad_request:"这段内容 AI 处理不了",
+    unauthenticated:"请先登录",ai_bad_json:"AI 返回的内容格式不对，请再试一次"};
+  var AI_TR_NOTE=isMeowlyDriver()?"最准 · 用 Meowly 服务器上的模型":"最准 · 走 Gemini 额度";   // 翻译引擎「我的 AI」的说明（TRENG）
+  function aiProv(){
+    if(!isMeowlyDriver())return aiProvider==="ollama"?"ollama":"gemini";
+    return aiProvider==="ollama"?"ollama":"meowly";}   // 新网站上存着的 gemini（旧网站搬来的）也走服务器
+  function aiNeedsKey(){return aiProv()==="gemini"&&!apiKey;}
+  function meowlyAIErr(code,message){var e=new Error(message);e.code=code;return e;}
+  // 非 2xx：服务器给了标准错误就用它的 code、message（不信任：类型不对就不用，太长截断）；没给（HTML 错误页之类）按状态码说
+  function meowlyAIFail(status,j){
+    var e=(j&&typeof j==="object"&&j.error&&typeof j.error==="object")?j.error:null;
+    var code=(e&&typeof e.code==="string"&&e.code)?e.code.slice(0,40):(status===401?"unauthenticated":"http_"+status);
+    var msg=(e&&typeof e.message==="string"&&e.message.trim())?e.message.trim().slice(0,200):
+      (MEOWLY_AI_MSG[code]||("AI 服务出错了（HTTP "+status+"），稍后再试"));
+    return meowlyAIErr(code,msg);}
+  // timeoutMs 不给就用 MEOWLY_AI_TIMEOUT_MS。到点就中止请求并按 timeout 失败（不等 fetch 自己认中止）
+  function meowlyAI(path,body,timeoutMs){
+    var ac=(typeof AbortController==="function")?new AbortController():null;
+    var opt={method:"POST",headers:{"Content-Type":"application/json","X-Meowly":"1"},body:JSON.stringify(body)};
+    if(ac)opt.signal=ac.signal;
+    var ms=(timeoutMs>0)?timeoutMs:MEOWLY_AI_TIMEOUT_MS;
+    return new Promise(function(resolve,reject){
+      var over=false;
+      var timer=setTimeout(function(){over=true;if(ac)ac.abort();reject(meowlyAIErr("timeout",MEOWLY_AI_MSG.timeout));},ms);
+      var settle=function(f,v){if(over)return;over=true;clearTimeout(timer);f(v);};
+      fetch(path,opt).then(function(r){
+        return r.json().then(function(j){return {r:r,j:j};},function(){return {r:r,j:null};});
+      }).then(function(x){
+        if(x.r.ok&&x.j&&typeof x.j==="object")settle(resolve,x.j);
+        else if(x.r.ok)settle(reject,meowlyAIErr("bad_response",MEOWLY_AI_MSG.bad_response));
+        else settle(reject,meowlyAIFail(x.r.status,x.j));
+      },function(){settle(reject,meowlyAIErr("offline",MEOWLY_AI_MSG.offline));});});}
+  // opt：{mode:"json"} 要一个 JSON 对象的字符串；{system} 系统说明；{think} 用会思考的模型（慢）
+  function meowlyText(prompt,opt){
+    var o=opt||{},p=String(prompt==null?"":prompt),sys=(o.system==null)?"":String(o.system);
+    if(!p)return Promise.reject(meowlyAIErr("bad_request",MEOWLY_AI_MSG.bad_request));
+    if(p.length>MEOWLY_CHAT_MAX||sys.length>MEOWLY_SYS_MAX)return Promise.reject(meowlyAIErr("too_long",MEOWLY_AI_MSG.too_long));
+    var body={mode:o.mode==="json"?"json":"text",prompt:p,think:!!o.think};
+    if(sys)body.system=sys;
+    return meowlyAI("/api/ai/chat",body).then(function(j){
+      if(typeof j.text!=="string")throw meowlyAIErr("bad_response",MEOWLY_AI_MSG.bad_response);
+      return j.text.trim();});}
+  function meowlyJSON(sys,text){
+    return meowlyText(text,{mode:"json",system:sys}).then(function(t){
+      var o=null;try{o=JSON.parse(t);}catch(e){o=null;}
+      if(!o||typeof o!=="object"||Array.isArray(o))throw meowlyAIErr("ai_bad_json",MEOWLY_AI_MSG.ai_bad_json);
+      return o;});}
+  // → 和 texts 一样长的译文数组。空段不发、原位补 ""；超出服务器上限或目标语言不认识就不发请求、直接失败（调用方退回 Google）
+  function meowlyTranslate(texts,tl,timeoutMs){
+    var list=(texts||[]).map(function(t){return String(t==null?"":t);});
+    if(MEOWLY_TR_TARGETS.indexOf(tl)<0)return Promise.reject(meowlyAIErr("bad_request",MEOWLY_AI_MSG.bad_request));
+    var idx=[],send=[],all=0,big=false;
+    list.forEach(function(t,i){if(!t.trim())return;idx.push(i);send.push(t);all+=t.length;if(t.length>MEOWLY_TR_MAX_ONE)big=true;});
+    if(!send.length)return Promise.resolve(list.map(function(){return "";}));
+    if(big||send.length>MEOWLY_TR_MAX_N||all>MEOWLY_TR_MAX_ALL)return Promise.reject(meowlyAIErr("too_long",MEOWLY_AI_MSG.too_long));
+    return meowlyAI("/api/ai/translate",{texts:send,target:tl},timeoutMs).then(function(j){
+      var got=j.texts;
+      if(!Array.isArray(got)||got.length!==send.length||got.some(function(x){return typeof x!=="string";}))
+        throw meowlyAIErr("bad_response",MEOWLY_AI_MSG.bad_response);
+      var out=list.map(function(){return "";});
+      idx.forEach(function(i,k){out[i]=got[k].trim();});
+      return out;});}
+  // 看书整页 / 整节的翻译（translateBlocks 在新网站上走这里）。每块 ≤6 段、≤1200 字：服务器一段一段调模型，
+  // 整个请求 90 秒期限，中文原文也来得及。
+  //   某块超长（单段 >4000 字，根本没发请求）→ 只有这块用 Google，后面照旧问服务器；
+  //   别的失败（额度、忙、不可用、断网、没登录…）→ 不再问服务器，剩下的一次交给 Google；
+  //   已经翻好的（服务器已经记了用量）都留着，不重翻。都不重试。
+  // alive()：调用方还要不要这份（翻页、换章、关掉对照后为 false）—— 不要了就不再发下一块，也不去问 Google。
+  var MEOWLY_TR_CHUNK_CHARS=1200,MEOWLY_TR_CHUNK_N=6;
+  function meowlyTrBlocks(texts,tl,onp,alive){
+    var chunks=[],cur=[],len=0;
+    texts.forEach(function(t,i){
+      var n=String(t==null?"":t).length;
+      if(cur.length&&(len+n>MEOWLY_TR_CHUNK_CHARS||cur.length>=MEOWLY_TR_CHUNK_N)){chunks.push(cur);cur=[];len=0;}
+      cur.push(i);len+=n;});
+    if(cur.length)chunks.push(cur);
+    var out=texts.map(function(){return "";}),done=0,stopAt=-1;
+    var gone=function(){return !!alive&&!alive();};
+    var part=function(idxs){return idxs.map(function(i){return texts[i];});};
+    var put=function(idxs,res){idxs.forEach(function(i,k){out[i]=(res&&res[k])||"";});done+=idxs.length;if(onp)onp(done,texts.length);};
+    var google=function(idxs){var base=done;   // 进度接着已经翻好的往下数；Google 也不行就留空
+      return trGoogle(part(idxs),tl,onp?function(d){onp(base+d,texts.length);}:null).then(null,function(){return [];});};
+    var cancelled=function(){return Promise.reject(meowlyAIErr("cancelled","这一页已经不用翻了"));};
+    return seqRun(chunks,function(idxs,ci){
+      if(stopAt>=0)return null;
+      if(gone())return cancelled();
+      return meowlyTranslate(part(idxs),tl).then(function(res){put(idxs,res);},function(e){
+        if(e&&e.code==="too_long")return google(idxs).then(function(res){put(idxs,res);});
+        stopAt=ci;});
+    }).then(function(){
+      if(stopAt<0)return null;
+      if(gone())return cancelled();
+      var rest=[];chunks.slice(stopAt).forEach(function(c){rest=rest.concat(c);});
+      return google(rest).then(function(res){put(rest,res);});
+    }).then(function(){
+      if(out.every(function(x){return !x;}))throw new Error("一段都没翻出来");
+      return out;});}
+  function aiAsk(prompt){var pv=aiProv();return pv==="meowly"?meowlyText(prompt):(pv==="ollama"?ollamaText(prompt):geminiText(prompt));}
+  // 通用「只要一个 JSON」的 AI 调用，三个供应商都走这里（AI 助手那边有自己的一套）。身体数据在用。
+  // 改过名：原来它也叫 aiJSON，跟 7751 行那个「把模型返回的文本解析成对象」的同名。
+  // 两个都是函数声明、又在同一个 IIFE 作用域里 —— 后定义的这个把前面那个整个盖掉了，
+  // 于是「待办 · AI 拆解」和「技能 · AI 拆解」两处调的其实是这个网络版：
+  // 传进去的一坨模型输出被当成 prompt 又发了一次请求，拿回来的是个 Promise，
+  // 取 .todos / .steps 全是 undefined → 报「AI 没给出待办 / 没给出步骤」。
+  // 错怪了模型好几个月。用 tools/scan-scope.js 可以扫出这类重名。
+  function aiAskJSON(sys,text){
+    var pv=aiProv();
+    if(pv==="meowly")return meowlyJSON(sys,text);
+    if(pv==="ollama"){
+      var url=(ollamaUrl||"http://localhost:11434").replace(/\/+$/,"")+"/api/generate";
+      return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({model:ollamaModel||"qwen3:8b",prompt:sys+"\n\n用户："+text+"\n\n直接输出 JSON：",stream:false,format:"json",think:false,options:{temperature:0.1}})})
+        .then(function(r){return r.json();}).then(function(j){
+          var t=j&&(j.response||j.message&&j.message.content);
+          if(!t)throw new Error("本地模型没返回内容");return JSON.parse(t);});}
+    if(!apiKey)throw new Error("还没设置 Gemini API Key");
+    return fetch("https://generativelanguage.googleapis.com/v1beta/models/"+apiModel+":generateContent?key="+encodeURIComponent(apiKey),
+      {method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({contents:[{role:"user",parts:[{text:sys+"\n\n用户："+text}]}],generationConfig:{responseMimeType:"application/json",temperature:0.1}})})
+      .then(function(r){return r.json();}).then(function(j){
+        if(j.error)throw new Error(j.error.message||"请求失败");
+        var c=j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0];
+        if(!c||!c.text)throw new Error("AI 没返回内容");
+        return JSON.parse(c.text);});}
+  // 新网站的设置面板：AI 服务只剩「Meowly 服务器 / 本机 Ollama」（Gemini 选项和 key 框由 syncProviderFields 藏起来）；翻译引擎的说明换掉
+  function aiProvUI(){
+    setProviderSel.innerHTML='<option value="meowly">Meowly 服务器（推荐）</option><option value="ollama">本机 Ollama</option>';
+    var te=document.querySelector('#tr-engine option[value="ai"]');
+    if(te)te.textContent="我的 AI（最准 · 用 Meowly 服务器上的模型）";}
+  if(isMeowlyDriver())aiProvUI();
+  // ==== ai-provider:end ====
   var aiOverlay=document.getElementById("ai-overlay"),aiInput=document.getElementById("ai-input"),aiResult=document.getElementById("ai-result");
   document.getElementById("ai-btn").addEventListener("click",function(){aiResult.innerHTML="";aiOverlay.classList.add("on");setTimeout(function(){aiInput.focus();},30);});
   function closeAI(){aiOverlay.classList.remove("on");}
@@ -18070,7 +19245,7 @@ margin-left: -22px;
   function catKeyByName(nm){if(!nm)return null;for(var i=0;i<cats.length;i++)if(cats[i].name===nm)return cats[i].key;return null;}
   function aiSend(){
     var text=aiInput.value.trim();if(!text)return;
-    if(aiProvider!=="ollama"&&!apiKey){aiMsg('还没设置 Gemini API Key —— 点左边 ⚙️ 粘进去保存（或把「AI 服务」切成本地 Ollama）。',"err");return;}
+    if(aiNeedsKey()){aiMsg('还没设置 Gemini API Key —— 点左边 ⚙️ 粘进去保存（或把「AI 服务」切成本地 Ollama）。',"err");return;}
     aiMsg('思考中…');
     var today=new Date(),ws=startOfWeek(today),wkMin=0;
     events.forEach(function(e){if(!evCounts(e))return;var d=parse(e.date);if(d>=ws&&d<=today)wkMin+=evNetMin(e);});
@@ -18088,7 +19263,9 @@ margin-left: -22px;
       "add_word（把单词加进生词本）还要 word；"+
       "所有情况都要 reply(和用户同语言的简短确认或回答)。"+
       "参考：本周已安排约 "+(Math.round(wkMin/6)/10)+" 小时，未完成待办 "+pend+" 条。只输出 JSON，不要解释。";
-    if(aiProvider==="ollama")ollamaSend(sys,text);else geminiSend(sys,text);
+    var pv=aiProv();
+    if(pv==="meowly")meowlyJSON(sys,text).then(function(o){doAI(o,text);}).then(null,function(e){aiMsg(esc(String(e&&e.message||e)),"err");});
+    else if(pv==="ollama")ollamaSend(sys,text);else geminiSend(sys,text);
   }
   function geminiSend(sys,text){
     var body={contents:[{role:"user",parts:[{text:sys+"\n\n用户："+text}]}],generationConfig:{responseMimeType:"application/json",temperature:0.2}};
@@ -18187,17 +19364,22 @@ margin-left: -22px;
     var au=document.getElementById("gcal-auto"),rb=document.getElementById("gcal-relink");
     if(au){
       var d=load("tt_grtdiag",null),txt;
-      if(gcalHasRT())txt="✅ 自动续期已开启 —— 授权存在你自己的 Supabase 里，过期会自动续，不会再弹窗";
+      if(SYNC_KIND==="meowly")txt=gcalHasRT()?"✅ 自动续期已开启 —— 授权存在 Meowly 服务器上，过期会自动续":"⚠️ 还没授权日历：点右边「连接 Google Calendar」授权一次";
+      else if(gcalHasRT())txt="✅ 自动续期已开启 —— 授权存在你自己的 Supabase 里，过期会自动续，不会再弹窗";
       else if(d&&d.why==="nort")txt="⚠️ 上次登录 Google 没有回传 refresh token（多半是没出现「允许访问日历」那一步）。点右边再来一次，看到同意页要点「继续」。";
       else if(d&&d.why==="db")txt="⚠️ refresh token 拿到了，但存不进数据库："+(d.msg||"未知错误");
       else txt="⚠️ 自动续期没开：现在每次授权只管 1 小时，过期要手动点一次。点右边开启。";
       au.textContent=txt;}
-    if(rb)rb.style.display=gcalHasRT()?"none":"";
-    if(gToken){gConnectBtn.textContent="重新授权";}
+    if(rb)rb.style.display=(SYNC_KIND==="meowly"||gcalHasRT())?"none":"";   // meowly：「开启自动续期」和连接是同一件事，只留一颗
+    if(SYNC_KIND==="meowly"){                            // 按钮跟着上面那句走；手上有 token 时状态由 fetchGcal 写
+      gConnectBtn.textContent=gcalHasRT()?"重新授权":"连接 Google Calendar";
+      if(!gToken)gStatusEl.textContent=cloudSignedIn()?("已登录 "+cloudEmail()+"，"+(gcalHasRT()?"日历授权待续期…":"日历还没授权")):"未连接（先在「👤 账号」用 Google 登录）";}
+    else if(gToken){gConnectBtn.textContent="重新授权";}
     else{
       gConnectBtn.textContent=sbUser?"重新授权":"连接 Google Calendar";
       gStatusEl.textContent=sbUser?("已登录 "+(sbUser.email||"")+"，日历授权待续期…"):"未连接（先在「👤 账号」用 Google 登录）";}}
   function gcalConnect(){                                        // 设置里那颗按钮和事件弹窗里的链接共用
+    if(SYNC_KIND==="meowly")return meowlyGcalConnect();
     silentMode=false;gSilentFail=0;gLastSilent=0;               // 你自己点的，解开熔断重新来
     initGis();
     if(!tokenClient){gStatusEl.textContent="Google 库未加载（预览页不支持，请到你的网站上用）";return;}
@@ -18237,7 +19419,7 @@ margin-left: -22px;
       // 必须"还握着一个没过期的 token"才续。原来写的是"没 token 也续"，
       // 而没 token 这件事在手机上永远成立 —— 于是每分钟弹一次登录框。
       if(s&&s.t&&s.exp>Date.now()&&(s.exp-Date.now())<300000)gcalRenew(true);
-      else if((!s||!s.t||s.exp<=Date.now())&&sbUser)gcalRenew(true);   // 已经过期也能自己续回来（有中转的话）
+      else if((!s||!s.t||s.exp<=Date.now())&&(SYNC_KIND==="meowly"?cloudSignedIn():sbUser))gcalRenew(true);   // 已经过期也能自己续回来（有中转的话）
     },60000);
     document.addEventListener("visibilitychange",function(){
       if(document.hidden||SOLO||!load("tt_gcal",""))return;
@@ -18436,7 +19618,7 @@ margin-left: -22px;
     // 故意不打墓碑：几百条会把 tt_evdel 挤爆，把她真正手动删掉的那些顶出去。
     // 靠"开关关掉"来防止它们再长回来（开关也进云同步，别的设备跟着关）。
     gcalArchOn=false;save("tt_gcalarch",false);
-    save("tt_events",events);renderCal();refreshArchInfo();
+    syncCleared("tt_events");save("tt_events",events);renderCal();refreshArchInfo();
     return n;}
   var GEV="https://www.googleapis.com/calendar/v3/calendars/primary/events";
   function gBody(o){var tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -18489,6 +19671,7 @@ margin-left: -22px;
       // token 过期了：先安静地找中转续（有部署就永远不用你管），续不到才提示你点一下。
       // 绝不自动弹 Google 的登录框 —— 手机上那一弹就是没完没了。
       gcalKeepAlive();
+      if(SYNC_KIND==="meowly")return;                  // 新网址：这会儿还不知道是谁，登录确认后 meowlyGcalResume 再续
       gStatusEl.textContent="Google 授权过期了，正在尝试自动续…";
       gcalRenew(true).then(function(t){
         if(!t)gStatusEl.textContent="Google 授权过期了，点右边「重新授权」一次即可（约管 1 小时）";});}
@@ -18841,8 +20024,8 @@ margin-left: -22px;
         if(!blob){dictProg("打包 "+jb.n+"（从本机词典生成，稍等）…");blob=await blobFromStore(store,jb.pi,jb.np);}
         dictProg("上传 "+jb.n+" 到云端…（"+(i+1)+"/"+jobs.length+"）");
         var r=await cloudStore("dict").upload(jb.n,blob,{upsert:true,contentType:"application/gzip"});
-        if(r.error){dictProg("上传失败："+r.error.message+"　—— 多半是还没跑配置 SQL");showCloudSQL();return;}
-      }catch(err){dictProg("上传失败："+String(err&&err.message||err));showCloudSQL();return;}}
+        if(r.error){dictProg("上传失败："+r.error.message+(SYNC_KIND==="legacy"?"　—— 多半是还没跑配置 SQL":""));if(SYNC_KIND==="legacy")showCloudSQL();return;}
+      }catch(err){dictProg("上传失败："+String(err&&err.message||err));if(SYNC_KIND==="legacy")showCloudSQL();return;}}
     dictProg("✓ 已上传到云端。现在手机/其他设备登录后，点「☁️ 从云端下载」就能用了。");}
 
   function prefixSearch(store,prefix,limit){return new Promise(function(res){
@@ -19076,6 +20259,7 @@ margin-left: -22px;
     if(v==="all"&&n>=20&&!await ttConfirm("把「"+nm+"」连同里面的 "+n+" 个词全部删掉？\n这些词的学习进度也一起没了。\n（不会记进「删过的」名单，以后还能从牛津重新加回来）",{danger:true,okText:"全部删掉",anchor:anchor}))return false;
     if(v==="all")words=words.filter(function(x){return wbGroupOf(x)!==gid;});
     else words.forEach(function(x){if(wbGroupOf(x)===gid)x.group=wbGroups.def;});
+    if(v==="all")syncCleared("tt_words");
     saveWords();
     wbGroups.list=wbGroups.list.filter(function(x){return x.id!==gid;});
     if(isDef&&wbGroups.list.length)wbGroups.def=wbGroups.list[0].id;   // 删的是默认那本：顺位第一本接班
@@ -19756,7 +20940,7 @@ margin-left: -22px;
       var clr=b.querySelector("#wt-clr");
       if(clr)clr.addEventListener("click",async function(e){e.preventDefault();
         if(!await ttConfirm("清空这份名单？以后再查到/导入到这些词，会像普通生词一样被收进来。",{danger:true,anchor:clr}))return;
-        wbTrash={};saveWbTrash();step1();});
+        wbTrash={};syncCleared("tt_wbtrash");saveWbTrash();step1();});
       b.querySelector("#wt-do").addEventListener("click",function(){
         raw=ta.value||"";res=analyzeImport(raw);pick={};
         if(!res.total){b.querySelector("#wt-msg").textContent="没读到单词";return;}
@@ -21203,7 +22387,7 @@ margin-left: -22px;
     {v:"google",n:"Google 翻译",h:"不用 key · 按 IP 限速"},
     {v:"local",n:"本地模型",h:"无限量 · 断网可用 · 首次下 ~110MB"},
     {v:"mymemory",n:"MyMemory",h:"不用 key · 每日有量"},
-    {v:"ai",n:"我的 AI",h:"最准 · 走 Gemini 额度"}];
+    {v:"ai",n:"我的 AI",h:AI_TR_NOTE}];
   function trEngName(v){for(var i=0;i<TRENG.length;i++)if(TRENG[i].v===v)return TRENG[i].n;return v;}
   // 自动翻译的开关。关掉 ≠ 不能翻，是"不自动翻" —— 卡片照出，按钮摆着，你想翻再点。
   // 自动翻的代价不只是等，还在烧额度（Google 按 IP、AI 按 key）。
@@ -21267,6 +22451,11 @@ margin-left: -22px;
     if(trEngine==="mymemory"){
       return myMemory(text,tl).then(function(t){return {text:t,by:"MyMemory"};},
         function(e){return gTranslate(text,tl).then(function(t){return {text:t,by:"Google（MyMemory 不可用："+(e&&e.message||e)+"）"};});});}
+    if(trEngine==="ai"&&aiProv()==="meowly"){   // 服务器任何失败（额度、忙、断网、没登录、空译文）都退回 Google
+      return meowlyTranslate([String(text)],tl,MEOWLY_TR_ONE_MS).then(function(r){
+        if(!r[0])throw new Error("Meowly AI 没给出译文");
+        return {text:r[0],by:"Meowly AI"};}).then(null,function(e){
+        return gTranslate(text,tl).then(function(t){return {text:t,by:"Google（AI 不可用："+(e&&e.message||e)+"）"};});});}
     if(trEngine==="ai"){
       var prompt="请把下面的内容准确、自然地翻译成"+name+"。只输出译文本身，不要解释、不要重复原文、不要加引号或前缀。\n\n"+text;
       var p=(aiProvider==="ollama")?ollamaText(prompt):geminiText(prompt);
@@ -22447,6 +23636,7 @@ margin-left: -22px;
       t:a.t||"nt",c:a.c||"",x:a.x||"",note:a.note||"",tags:(a.tags||[]).slice(),ts:a.ts||Date.now()};}
   function noteMirror(b){
     if(!b||!b.id)return;
+    if(localForeign("books",b.id))return;          // 换账号前那个账号留在本机的书：标注只留在书里，不进现在这个账号的笔记本
     // 先跟盘对齐再重建。内存里这份可能是这个网页打开那一刻的旧快照：
     // 副屏（?solo=1）压根没注册 storage 监听（见 22509 的 if(!SOLO)），
     // reloadAllFromStorage 也不重读 notes —— 所以主窗口这期间写的随手记，
@@ -22459,6 +23649,7 @@ margin-left: -22px;
     notes=load("tt_notes",[])||[];
     try{
       var all=await bAll(),here={};
+      all=all.filter(function(b){return !(b&&localForeign("books",b.id));});   // 上一个账号留在本机的书不算「本机有的书」
       all.forEach(function(b){here[b.id]=1;});
       var keep=notes.filter(function(r){return !r.bid||!here[r.bid];});   // 随手记 + 本机没有的书
       var mine=[];
@@ -23149,12 +24340,13 @@ margin-left: -22px;
         idxs.forEach(function(i,k){out[i]=res[k];});
         done+=idxs.length;if(onp)onp(done,texts.length);});
     }).then(function(){return out;});}
-  function translateBlocks(texts,onp){
+  function translateBlocks(texts,onp,alive){       // alive：只有新网站的「我的 AI」用（见 meowlyTrBlocks）
     if(!texts.length)return Promise.resolve([]);
     var tl=trTL(texts.slice(0,20).join("\n"));   // 抽前 20 段判方向：整本书的语言是一致的，不用全扫
     // 本地模型没有配额，所以整本书这种大批量它最合适 —— 慢，但不会翻到一半被拦
     if(trEngine==="local")return trLocal(texts,tl,onp).catch(function(){return trGoogle(texts,tl,onp);});
     if(trEngine==="mymemory")return seqRun2(texts,function(t){return myMemory(t,tl);}).catch(function(){return trGoogle(texts,tl,onp);});
+    if(trEngine==="ai"&&aiProv()==="meowly")return meowlyTrBlocks(texts,tl,onp,alive);   // 自己管退回 Google，不再整批重翻
     if(trEngine==="ai")return trAI(texts,tl,onp).catch(function(){return trGoogle(texts,tl,onp);});
     return trGoogle(texts,tl,onp);}
   function seqRun2(arr,fn){                            // 顺序跑并收集结果（seqRun 只跑不收）
@@ -23225,14 +24417,14 @@ margin-left: -22px;
     var s=pageW/Math.max(1,cw);
     return ws.map(function(w){
       return {x:w[1]*s,y:w[4]*s,w:(w[3]-w[1])*s,fs:Math.max(4,(w[4]-w[2])*s),s:w[0],b:false};});}
-  async function pdfPageTrans(n,onp){
+  async function pdfPageTrans(n,onp,alive){
     var page=await curPdf.doc.getPage(n);
     var r=await pdfRawItems(page);
     var raw=r.raw;
     if(raw.length<3){var o=ocrRawItems(n,r.w);if(o&&o.length)raw=o;}
     var blocks=groupBlocks(raw,r.w);
     if(!blocks.length)return {w:r.w,h:r.h,b:[]};
-    var tr=await translateBlocks(blocks.map(function(b){return b.t;}),onp);
+    var tr=await translateBlocks(blocks.map(function(b){return b.t;}),onp,alive);
     var rd=function(x){return Math.round(x*10)/10;};
     return {w:rd(r.w),h:rd(r.h),b:blocks.map(function(b,i){
       return [rd(b.x0),rd(b.y0),rd(b.x1-b.x0),rd(b.y1-b.y0),rd(b.fs),b.hd?1:0,b.t,tr[i]||""];})};}
@@ -23255,11 +24447,11 @@ margin-left: -22px;
       if(!/^(h[1-6]|li)$/.test(tag))tag="p";
       out.push({tag:tag,t:t});});
     return out;}
-  async function flowTrans(onp){
+  async function flowTrans(onp,alive){
     var bs=flowBlocks(),cut=0;
     if(bs.length>300){cut=bs.length-300;bs=bs.slice(0,300);}
     if(!bs.length)return {flow:1,b:[]};
-    var tr=await translateBlocks(bs.map(function(b){return b.t;}),onp);
+    var tr=await translateBlocks(bs.map(function(b){return b.t;}),onp,alive);
     return {flow:1,cut:cut,b:bs.map(function(b,i){return [b.tag,b.t,tr[i]||""];})};}
   function transKey(n){
     if(!curBook)return "";
@@ -23317,21 +24509,22 @@ margin-left: -22px;
     biPending=setTimeout(function(){biRun(force);},force?0:200);}
   async function biRun(force){
     if(!biOn||!curBook)return;
-    var seq=++biSeq,key=transKey(),body=trBodyEl();
+    var seq=++biSeq,key=transKey(),body=trBodyEl(),book=curBook;
+    var alive=function(){return seq===biSeq&&biOn&&curBook===book;};   // 翻页、换章、关掉对照、换书 → 这份不要了（新网站上不再继续问服务器）
     if(!force){
       var c=await tGet(key);
       if(seq!==biSeq)return;
       if(c&&c.v){renderTrans(c.v);return;}}
-    var eng=(trEngine==="ai")?(aiProvider==="ollama"?("本地 "+(ollamaModel||"AI")):("Gemini")):"Google 翻译";
+    var eng=(trEngine==="ai")?(aiProv()==="meowly"?"Meowly AI":(aiProvider==="ollama"?("本地 "+(ollamaModel||"AI")):("Gemini"))):"Google 翻译";
     if(body)body.innerHTML='<div class="tr-wait">翻译中…（'+esc(eng)+' → '+esc(LANGN[trLang]||trLang)+'）</div>';
     try{
-      var v=curPdf?await pdfPageTrans(curPdf.page||1):await flowTrans();
+      var v=curPdf?await pdfPageTrans(curPdf.page||1,null,alive):await flowTrans(null,alive);
       if(seq!==biSeq)return;
       await tPut(key,v);
       if(curPdf){trDoneMap()[curPdf.page||1]=1;bPut("meta",curBook);}
       renderTrans(v);
     }catch(e){
-      if(seq!==biSeq)return;
+      if(seq!==biSeq||(e&&e.code==="cancelled"))return;   // cancelled 只有新网站会有（alive 为 false，这页已经不要了）
       if(body)body.innerHTML='<div class="tr-empty">翻译失败：'+esc(String(e&&e.message||e))+
         '<br>Google 免费接口偶尔会限流，等几秒点 ⟳ 重试，<br>也可以在设置里把翻译引擎换成 AI。</div>';}}
   function toggleBi(on){
@@ -24774,6 +25967,7 @@ margin-left: -22px;
 "-- 你的 user id："+uidv+"\n";}
   var shareTimer=null;
   function shareUpSoon(){
+    if(SYNC_KIND==="meowly")return;                     // 新网址：菜谱和点单随同步进菜谱共享空间，不用另外上传
     if(!shareOn||!SB||!sbUser)return;
     if(shareTimer)clearTimeout(shareTimer);
     shareTimer=setTimeout(shareUp,2000);}
@@ -24789,6 +25983,7 @@ margin-left: -22px;
       shStatus("已分享 ✓（"+(function(_d){return pad(_d.getHours())+":"+pad(_d.getMinutes());})(new Date())+"）");},
       function(e){shStatus("上传失败："+String(e),true);});}
   function shareDown(){
+    if(SYNC_KIND==="meowly")return meowlyShareDown();
     if(!SB||!sbUser){shStatus("要先登录",true);return Promise.resolve();}
     shStatus("读取中…");
     return SB.from("shares").select("owner_id,owner_email,data,updated_at").eq("kind","recipes").then(function(r){
@@ -24800,7 +25995,7 @@ margin-left: -22px;
       function(e){shStatus("读取失败："+String(e),true);});}
   function renderFoodShare(box){
     var who=(sbUser&&sbUser.email)||"";
-    var html='<div class="sh-card"><h4>把我的菜谱和点单分享出去</h4>'+
+    var html=SYNC_KIND==="meowly"?meowlyShareCardHtml():('<div class="sh-card"><h4>把我的菜谱和点单分享出去</h4>'+
       '<div class="sh-row"><label class="pa-chk" style="font-size:13px"><input type="checkbox" id="sh-on"'+(shareOn?" checked":"")+'> 打开分享</label>'+
       '<button class="btn" id="sh-push">立即上传</button><button class="btn" id="sh-pull">看看别人分享了什么</button></div>'+
       '<div class="sh-note" id="sh-status">'+(who?("当前登录："+esc(who)):"还没登录，去 ⚙️设置 → ☁️云同步 用 Google 登录")+'</div>'+
@@ -24811,9 +26006,9 @@ margin-left: -22px;
       '③ 对方也要在 Google Cloud Console 的「测试用户」名单里，否则登不进来。</div>'+
       '<div class="sh-row" style="margin-top:10px"><button class="btn" id="sh-sqlbtn">显示 SQL</button>'+
       '<button class="btn" id="sh-copy">复制 SQL</button></div>'+
-      '<textarea class="sh-sql" id="sh-sql" readonly style="display:none"></textarea></div>';
+      '<textarea class="sh-sql" id="sh-sql" readonly style="display:none"></textarea></div>');
     html+='<div class="sh-card"><h4>🌐 公共菜谱（存在 GitHub，所有人可见）</h4>'+
-      '<div class="sh-note">这条路不用登录、不占 Supabase 额度：菜谱直接存进你仓库的 <code>recipes/recipes.json</code>，'+
+      '<div class="sh-note">这条路不用登录'+(SYNC_KIND==="meowly"?"":"、不占 Supabase 额度")+'：菜谱直接存进你仓库的 <code>recipes/recipes.json</code>，'+
       '任何人打开网站就能在菜谱库底部看到。<b>点单不会公开</b>，只有菜谱本身会。</div>'+
       '<div class="sh-row" style="margin-top:10px">'+
       '<input id="gh-token" type="text" placeholder="GitHub Token（ghp_… / github_pat_…）" '+
@@ -24843,7 +26038,8 @@ margin-left: -22px;
               '<div class="rc-b"><div class="rc-n">'+esc(r.name||"未命名")+'</div>'+
               '<div class="rc-m">'+(r.rate?stars(r.rate):"")+(r.time?('<span class="rc-tag">⏱ '+esc(r.time)+'</span>'):"")+
               '</div></div></div>';}).join("")+'</div>'):"")+'</div>';}).join("");}
-    box.innerHTML=html;}
+    box.innerHTML=html;
+    if(SYNC_KIND==="meowly")meowlyShareCardLoad();}
   function renderFood(){
     var box=document.getElementById("food-body");if(!box)return;
     document.querySelectorAll("#food-tabs button").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-ft")===foodTab);});
@@ -24906,7 +26102,7 @@ margin-left: -22px;
     var prompt="把下面这段菜谱整理成 JSON，只输出 JSON 本身，不要解释：\n"+
       '{"name":"菜名","time":"耗时","serves":"几人份","tags":["标签"],"ingredients":["食材 用量"],"steps":["步骤"]}\n\n'+raw;
     try{
-      var t=await ((aiProvider==="ollama")?ollamaText(prompt):geminiText(prompt));
+      var t=await aiAsk(prompt);
       var m=String(t).match(/\{[\s\S]*\}/);
       if(!m)throw new Error("AI 没返回 JSON");
       var o=JSON.parse(m[0]);
@@ -25204,6 +26400,7 @@ margin-left: -22px;
         downloadFile("我的菜谱 "+nbStamp()+".json",JSON.stringify(recipes,null,1),"application/json;charset=utf-8");});
       // 列表交互
       document.getElementById("food-body").addEventListener("click",async function(e){
+        if(SYNC_KIND==="meowly"&&e.target.closest("[data-msp]")){meowlyShareAct(e.target.closest("[data-msp]"));return;}
         var dl=e.target.closest("[data-rcdel]");
         if(dl){e.stopPropagation();
           if(!await ttConfirm("删掉这道菜谱？",{danger:true,anchor:dl}))return;
@@ -26309,8 +27506,8 @@ margin-left: -22px;
   // 起始日期定了就直接从那天要，不用先拉一大堆再在本地扔掉
   function mnSync(){
     if(ledIsMember()){
-      mnStatus("银行流水由 "+esc(ledOwnerName())+" 那边同步 —— 这里拉的是共享账本里最新的。");
-      return ledPull(false).then(function(){});}
+      mnStatus("银行流水由 "+esc(SYNC_KIND==="meowly"?meowlyLedgerOwner():ledOwnerName())+" 那边同步 —— 这里拉的是共享账本里最新的。");
+      return (SYNC_KIND==="meowly"?syncPullNow():ledPull(false)).then(function(){});}
     if(mnBusy){mnStatus("上一次同步还没回来，等一下…");return Promise.resolve();}
     if(!cloudFnReady()){
       mnStatus("要先登录才能同步 —— 设置 → 👤 账号 → 用 Google 登录",true);
@@ -26327,11 +27524,13 @@ margin-left: -22px;
       if(!mnBusy||myRun!==mnRunN)return;
       mnBusy=false;mnBusyUI(false);
       mnStatus("同步超时了（30 秒没回应）—— 再点一次试试",true);},30000);
-    return akahuRequest(JSON.stringify(mnCfg.since?{start:mnCfg.since+"T00:00:00Z"}:{})).then(function(o){
+    var aq=mnCfg.since?{start:mnCfg.since+"T00:00:00Z"}:{};
+    return akahuRequest(SYNC_KIND==="meowly"?aq:JSON.stringify(aq)).then(function(o){
       clearTimeout(guard);
       if(myRun!==mnRunN)return;                // 迟到的那一发：位置早让出去了，别再抢界面
       mnBusy=false;mnBusyUI(false);
       if(!o.ok){
+        if(SYNC_KIND==="meowly"){mnStatus(meowlyMnErr(o.j,o.st),true);return;}
         mnStatus((MN_ERR[o.j&&o.j.error]||("同步失败："+((o.j&&o.j.error)||"未知错误")))+
           (o.j&&o.j.detail?(" <span style='opacity:.7'>("+esc(String(o.j.detail).slice(0,120))+")</span>"):""),true);
         return;}
@@ -26373,7 +27572,7 @@ margin-left: -22px;
     },function(err){clearTimeout(guard);
       if(myRun!==mnRunN)return;
       mnBusy=false;mnBusyUI(false);
-      mnStatus("连不上 Edge Function —— 函数没部署、名字不是 akahu-sync，或 Verify JWT 没关"+
+      mnStatus((SYNC_KIND==="meowly"?"银行同步出错":"连不上 Edge Function —— 函数没部署、名字不是 akahu-sync，或 Verify JWT 没关")+
         (err&&err.message?(" <span style='opacity:.7'>("+esc(String(err.message).slice(0,80))+")</span>"):""),true);});}
 
   // ---- CSV 兜底（Westpac 网银导出的）----
@@ -27760,8 +28959,8 @@ margin-left: -22px;
     var before=taxRecs.length;
     taxRecs=taxRecs.filter(function(x){return !(x.taxFrom&&gone[x.taxFrom]);});
     var tn=before-taxRecs.length;
-    if(tn)saveTax();
-    mnTxns=keep;mnSave();
+    if(tn){syncCleared("tt_taxrec");saveTax();}
+    mnTxns=keep;syncCleared("tt_txns");mnSave();
     return {n:n,tax:tn};}
 
   function mnRecat(){
@@ -27852,7 +29051,7 @@ margin-left: -22px;
           (fail.length?('<br><b style="color:#d9534f">读不了：'+esc(fail.join("、"))+'</b>'):""),
           !ok);
         mnRender();});
-      ledBind();
+      if(SYNC_KIND==="legacy")ledBind();else meowlyLedgerBind();
       document.getElementById("mn-rules").addEventListener("click",function(){
         if(mnRulesWin&&mnWinBtn==="mn-rules"){wbtClose();return;}
         if(mnRulesWin)wbtClose();
@@ -28832,30 +30031,6 @@ margin-left: -22px;
         lines.push([r.date,r.time||""].concat(ks.map(function(m){var v=bodyNum(r.v&&r.v[m.k]);return v===null?"":toOut(m,v);})).concat([csvCell(r.note||"")]).join(","));});
       downloadFile("身体数据_"+fmt(new Date())+".csv","﻿"+lines.join("\r\n"),"text/csv;charset=utf-8");});
   }
-  // 通用「只要一个 JSON」的 AI 调用，两个供应商都走这里（AI 助手那边有自己的一套，不动它）
-  // 改过名：原来它也叫 aiJSON，跟 7751 行那个「把模型返回的文本解析成对象」的同名。
-  // 两个都是函数声明、又在同一个 IIFE 作用域里 —— 后定义的这个把前面那个整个盖掉了，
-  // 于是「待办 · AI 拆解」和「技能 · AI 拆解」两处调的其实是这个网络版：
-  // 传进去的一坨模型输出被当成 prompt 又发了一次请求，拿回来的是个 Promise，
-  // 取 .todos / .steps 全是 undefined → 报「AI 没给出待办 / 没给出步骤」。
-  // 错怪了模型好几个月。用 tools/scan-scope.js 可以扫出这类重名。
-  function aiAskJSON(sys,text){
-    if(aiProvider==="ollama"){
-      var url=(ollamaUrl||"http://localhost:11434").replace(/\/+$/,"")+"/api/generate";
-      return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({model:ollamaModel||"qwen3:8b",prompt:sys+"\n\n用户："+text+"\n\n直接输出 JSON：",stream:false,format:"json",think:false,options:{temperature:0.1}})})
-        .then(function(r){return r.json();}).then(function(j){
-          var t=j&&(j.response||j.message&&j.message.content);
-          if(!t)throw new Error("本地模型没返回内容");return JSON.parse(t);});}
-    if(!apiKey)throw new Error("还没设置 Gemini API Key");
-    return fetch("https://generativelanguage.googleapis.com/v1beta/models/"+apiModel+":generateContent?key="+encodeURIComponent(apiKey),
-      {method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({contents:[{role:"user",parts:[{text:sys+"\n\n用户："+text}]}],generationConfig:{responseMimeType:"application/json",temperature:0.1}})})
-      .then(function(r){return r.json();}).then(function(j){
-        if(j.error)throw new Error(j.error.message||"请求失败");
-        var c=j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0];
-        if(!c||!c.text)throw new Error("AI 没返回内容");
-        return JSON.parse(c.text);});}
   var BODY_ALIAS={w:["体重","weight"],fat:["体脂率","体脂","bodyfat","fat"],mus:["肌肉量","肌肉","muscle"],
     waist:["腰围","腰"],hip:["臀围","臀"],thigh:["大腿围","大腿"],calf:["小腿围","小腿"],
     arm:["上臂围","臂围","手臂"],chest:["胸围"],h:["身高","height"]};
@@ -28939,6 +30114,7 @@ margin-left: -22px;
     var xtabT=null;
     window.addEventListener("storage",function(e){
       if(!e.key)return;                                        // 整个 clear()：不管
+      if(syncLeaving())return;                                 // 新网址：这页在换账号 / 已冻住 / 要重新载入，不再跟别的标签页互动（番茄钟跟随、重读内存）
       if(e.newValue===e.oldValue)return;                       // 值没变（重读时又原样写回来的）：别互相惊动
       if(e.key==="tt_pomorun"){try{onPomoRunChanged();}catch(_e){}return;}
       if(e.key==="tt_pomomates"){                              // 另一个网页改了「同时还在做的事」
@@ -28959,6 +30135,7 @@ margin-left: -22px;
           if(pr&&pr.owner===TABID){pr.at=Date.now();save("tt_pomorun",pr);}}}catch(_e){}
         return;}
       if(CLOUD_KEYS.indexOf(e.key)<0)return;
+      if(SYNC_KIND==="meowly"){meowlyXtab();return;}
       if(xtabT)clearTimeout(xtabT);
       xtabT=setTimeout(function(){xtabT=null;                  // 连着好几个键一起变（比如云端拉下来）时只重读一次
         applyingCloud=true;try{reloadAllFromStorage();}catch(_e){}applyingCloud=false;},400);
@@ -28997,6 +30174,7 @@ margin-left: -22px;
   function extReady(){try{window.dispatchEvent(new CustomEvent("tt-ext-ready"));}catch(e){}}
   window.addEventListener("tt-ext-words",function(e){
     var list=(e.detail&&e.detail.list)||[];if(!list.length)return;
+    if(syncDiscardWords(list))return;                // 新网址换账号时：上一个账号攒的生词收下就丢
     var def="default";try{if(wbGroups&&wbGroups.def)def=wbGroups.def;}catch(_e){}
     var have={};words.forEach(function(x){have[x.w]=1;});
     var took=[],add=0;
